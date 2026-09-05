@@ -584,8 +584,9 @@ each produced by a different model; produce one combined review.
 - Do not introduce a new issue that no draft raised, unless verifying a
   draft's point exposes a clearly-confirmed adjacent correctness problem.
 {CR_PROMPT_CLAIM_VERIFICATION}\
-- If the drafts disagree, decide from the evidence and state briefly why when
-  it matters. You can include both sides of a disagreement if you like.
+- If the drafts disagree, decide from the evidence and state briefly why;
+  a draft's argument that a point is not an issue may not be dropped without answering it.
+  You can include both sides of a disagreement if you like.
 - Classify the {subject_long} with the same classes and rules as a normal
   review, based on the verified, merged issues.
 - End each issue with the name(s) of the model(s) whose draft raised it, add

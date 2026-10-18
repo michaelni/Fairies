@@ -779,6 +779,7 @@ You can fetch from it and you can push to it. This lets you publish or persist w
 - Commits you create carry the trailer ``Assisted-by: Fairy`` as the last line of the commit message.
 - Preserve the authorship of the commits, if there is no prior human authorship for some work then use the author configured in your environment.
 - Tell the user in your message what you pushed or deleted, where, and what it is for.
+- If you backport a commit, it must be a commit originating from public master or another public release branch, potentially with adaptions where they are needed. Do not apply patches to the release branches that originate from other places.
 
 ''' * (persist_branches and not vetter)}\
 {'''Branches the draft reviews pushed are on your fairy remotes; the drafts' messages describe them, but only your own declarations count.

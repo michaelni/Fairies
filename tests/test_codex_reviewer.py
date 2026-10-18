@@ -168,6 +168,10 @@ class BuildCommandTests(unittest.TestCase):
         cmd = self._cmd(catalog_override_path="/tmp/s/hardened_catalog.json")
         self.assertIn("model_catalog_json=/tmp/s/hardened_catalog.json", cmd)
 
+    def test_daybreak_flag_only_when_requested(self) -> None:
+        self.assertNotIn("daybreak=true", self._cmd())
+        self.assertIn("daybreak=true", self._cmd(daybreak=True))
+
 
 class WebSearchModeTests(unittest.TestCase):
     def test_resolve_maps_flag_to_mode(self) -> None:
@@ -394,6 +398,19 @@ class CodexReviewerRunTests(unittest.TestCase):
         self.assertEqual("code_mode_only", entry["tool_mode"])
         self.assertTrue(any(c.startswith("model_catalog_json=")
                             for c in self.container.cmd))
+
+    def _run_with_cyber_programs(self, programs):
+        home = _codex_home_with_auth(**{"models_cache.json": json.dumps({
+            "models": [{"slug": "gpt-5.6-sol",
+                        "available_access_programs": {"cyber": programs}}]})})
+        self._run(reviewer=self._reviewer(codex_home=home))
+        return self.container.cmd
+
+    def test_daybreak_requested_only_when_the_catalog_grants_it(self) -> None:
+        self.assertIn("daybreak=true",
+                      self._run_with_cyber_programs(["standard", "daybreak_blue"]))
+        self.assertNotIn("daybreak=true",
+                         self._run_with_cyber_programs(["standard"]))
 
     def test_no_catalog_refuses_to_run_unhardened(self) -> None:
         """A pass without a hardening override never reaches codex:

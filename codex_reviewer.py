@@ -117,6 +117,14 @@ def _load_codex_catalog(codex_home: str | None) -> JsonObject | None:
     return data if isinstance(data, dict) else None
 
 
+def grants_daybreak(catalog_entry: JsonObject) -> bool:
+    """Whether a model's catalog entry lists a Daybreak cyber access program."""
+    programs = catalog_entry.get("available_access_programs")
+    cyber = programs.get("cyber") if isinstance(programs, dict) else None
+    return (isinstance(cyber, list)
+            and not {"daybreak_blue", "daybreak_red"}.isdisjoint(cyber))
+
+
 def build_codex_exec_command(
     *,
     codex_bin: str,
@@ -130,10 +138,11 @@ def build_codex_exec_command(
     verbosity: str | None = None,
     reasoning_summary: str | None = None,
     catalog_override_path: str | None = None,
+    daybreak: bool = False,
 ) -> list[str]:
     """The full ``codex exec`` argv for one pass; prompt arrives on stdin.
     ``bridge_args`` is what python3 runs as the MCP shell, ``None`` for
-    none.
+    none; ``daybreak`` requests the login's Daybreak cyber access program.
 
     Kept a pure function of its inputs so tests can pin the exact
     security-relevant flag set without spawning anything.
@@ -164,6 +173,8 @@ def build_codex_exec_command(
         # A path, not inline JSON, and it replaces the built-in catalog
         # wholesale. See harden_codex_catalog.
         cmd += ["-c", f"model_catalog_json={catalog_override_path}"]
+    if daybreak:
+        cmd += ["-c", "daybreak=true"]
     if effort:
         cmd += ["-c", f'model_reasoning_effort="{effort}"']
     if bridge_args:
@@ -318,9 +329,10 @@ class CodexReviewer(CliReviewer):
             None,
         ) if isinstance(models, list) else None
 
-    def _write_hardened_catalog(self, scratch: str) -> Path:
+    def _write_hardened_catalog(self, scratch: str) -> tuple[Path, JsonObject]:
         """Write a host-hardened copy of codex's model catalog into scratch
-        and return its path for ``-c model_catalog_json=``.
+        and return its path for ``-c model_catalog_json=`` together with
+        this pass's model entry.
 
         Raises when there is no catalog or it does not contain this
         pass's model: codex never runs without the view_image /
@@ -333,7 +345,8 @@ class CodexReviewer(CliReviewer):
                 "run codex without the view_image/apply_patch hardening "
                 "(refresh: tools/refresh_codex_catalog.sh)"
             )
-        if self._catalog_model(catalog) is None:
+        entry = self._catalog_model(catalog)
+        if entry is None:
             raise RuntimeError(
                 f"{self.name}: model {self.model!r} absent from the codex "
                 "catalog; refusing to run codex without the "
@@ -348,14 +361,14 @@ class CodexReviewer(CliReviewer):
             "codex: hardened model catalog (view_image neutered; apply_patch "
             "removed) for %s", self.name,
         )
-        return path
+        return path, entry
 
     def _prompt_features(self) -> set[str]:
         return {"web_search"} if self.web_search != "disabled" else set()
 
     def _stage(self, scratch: str, prompt: str, *, use_shell: bool,
                machine_labels: tuple[str, ...]) -> Staged:
-        catalog_local = self._write_hardened_catalog(scratch)
+        catalog_local, model_entry = self._write_hardened_catalog(scratch)
         schema_local = self._schema_file(scratch)
         cmd = build_codex_exec_command(
             codex_bin=self.cli_bin,
@@ -366,6 +379,7 @@ class CodexReviewer(CliReviewer):
             last_message_path=f"{CONTAINER_RUN_DIR}/last_message.json",
             bridge_args=self._bridge_args(machine_labels) if use_shell else None,
             catalog_override_path=f"{CONTAINER_RUN_DIR}/{catalog_local.name}",
+            daybreak=grants_daybreak(model_entry),
             web_search=self.web_search,
             verbosity=self.verbosity,
             reasoning_summary=self.reasoning_summary,

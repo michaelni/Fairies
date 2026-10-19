@@ -63,7 +63,7 @@ logger = logging.getLogger(__name__)
 
 def db_root_for(ns: argparse.Namespace) -> Path:
     return workset.repo_dir(
-        Path.home() / ".fairy" / "db",
+        workset.DB_PARENT,
         forge_type=ns.forge_type, account=ns.gcli_account or "",
         owner=ns.owner, repo=ns.repo)
 

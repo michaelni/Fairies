@@ -48,12 +48,15 @@ from pathlib import Path
 from typing import Callable
 
 __all__ = [
+    "DB_PARENT",
     "repo_dir",
     "update_json",
     "logger",
 ]
 
 logger = logging.getLogger(__name__)
+
+DB_PARENT = Path.home() / ".fairy" / "db"
 
 
 def _segment(value: str) -> str:

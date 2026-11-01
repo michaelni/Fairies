@@ -288,7 +288,7 @@ I verified and retained **`fairy/pr25148-tooling`** at 9d1b4831c17d.
 FOLDED_SECTIONS = """### Findings
 1. **Minor — the commit message overstates the effect of `reconnect_at_eof`.** b5f143807b35
 
-<details><summary><b>Dropped claims</b></summary>
+<details><summary><h3>Dropped claims</h3></summary>
 
 1. **GROK-4.7 (code): drop the claim that a whole-body `200` response to a Range request is illegal.** RFC 9110 permits it.
 </details>
@@ -313,23 +313,23 @@ class TestFoldSections(unittest.TestCase):
     def test_named_sections_fold_up_to_the_next_heading_or_bold_paragraph(self) -> None:
         self.assertEqual(fold_sections(SECTIONS), FOLDED_SECTIONS)
         self.assertEqual(fold_sections("### Verification\nran fate\n### Replies\n"),
-                         "<details><summary><b>Verification</b></summary>\n\nran fate\n</details>\n### Replies\n")
+                         "<details><summary><h3>Verification</h3></summary>\n\nran fate\n</details>\n### Replies\n")
 
     def test_a_bold_lead_in_the_body_does_not_end_the_section(self) -> None:
         self.assertEqual(
             fold_sections("### Verification\n**Combiner:** built the head.\n\n"
                           "**Classification: approve.** fine\n"),
-            "<details><summary><b>Verification</b></summary>\n\n**Combiner:** built the head.\n"
+            "<details><summary><h3>Verification</h3></summary>\n\n**Combiner:** built the head.\n"
             "</details>\n\n**Classification: approve.** fine\n")
 
     def test_a_result_after_the_heading_stays_in_the_summary(self) -> None:
         self.assertEqual(fold_sections("### Verification: `make fate` passes\nlog\n"),
-                         "<details><summary><b>Verification: <code>make fate</code> passes</b>"
+                         "<details><summary><h3>Verification: <code>make fate</code> passes</h3>"
                          "</summary>\n\nlog\n</details>\n")
 
     def test_issue_sections_fold_but_replies_stay(self) -> None:
         self.assertEqual(fold_sections("### Replies\nthanks\n### Root Cause: overflow\nevidence\n"),
-                         "### Replies\nthanks\n<details><summary><b>Root Cause: overflow</b>"
+                         "### Replies\nthanks\n<details><summary><h3>Root Cause: overflow</h3>"
                          "</summary>\n\nevidence\n</details>\n")
 
     def test_other_sections_and_a_message_without_headings_are_untouched(self) -> None:

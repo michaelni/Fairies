@@ -92,7 +92,7 @@ _BOLD_LEAD = re.compile(r"^(?P<lead>\*\*(?:(?!\*\*).)+\*\*[.:]?) +(?P<rest>\S.*)
 _LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 _BOLD = re.compile(r"\*\*(.+?)\*\*")
 _ITALIC = re.compile(r"(?<![*\w])\*(?!\*)([^*]+?)\*(?![*\w])")
-_HEADING = re.compile(r"^(?:#{1,6} +(?P<text>.+?)|\*\*(?P<bold>[^*]+)\*\*) *$")
+_HEADING = re.compile(r"^(?:(?P<level>#{1,6}) +(?P<text>.+?)|\*\*(?P<bold>[^*]+)\*\*) *$")
 _FOLDED_SECTIONS = ("Dropped claims", "Verification", "Duplicates", "Reproduction", "Regression",
                     "Root Cause", "Affected Branches", "Affected Users", "Design Considerations",
                     "Fixes/Implementation")
@@ -178,7 +178,7 @@ def fold_sections(message: str) -> str:
     ``_FOLDED_SECTIONS`` headings, optionally followed by a colon and a
     result, each from its heading to the next heading or margin
     paragraph whose bold lead names a section, into a ``<details>``
-    block headed by the heading text."""
+    block whose summary is the heading, at its level."""
     lines = message.split("\n")
     out: list[str] = []
     i = 0
@@ -197,7 +197,8 @@ def fold_sections(message: str) -> str:
             body = lines[i + 1:end]
             while body and not body[0].strip():
                 body.pop(0)
-            out += [f"<details><summary><b>{_inline_html(title)}</b></summary>", "", *body, "</details>"]
+            tag = f"h{len(heading['level'])}" if heading["level"] else "b"
+            out += [f"<details><summary><{tag}>{_inline_html(title)}</{tag}></summary>", "", *body, "</details>"]
             logger.info("section %r folded into a <details> block (%d lines)", title, len(body))
         else:
             end = i + 1

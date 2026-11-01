@@ -372,6 +372,11 @@ class Model:
         self._read: dict[tuple[str, str, int], tuple[str, float]] = {}
         self.status: dict[tuple[str, str, filedb.TicketId], dict] = {}
         self._snap_read: dict[tuple[str, str, filedb.TicketId], float] = {}
+        # per repo: who merged a PR, who has write access, and the
+        # mergers the rows show -- those in both
+        self._merged: dict[str, set[str]] = {}
+        self._writers: dict[str, set[str]] = {}
+        self._writers_read: dict[str, int | None] = {}
         self.mergers: dict[str, set[str]] = {}
         # Bumped under ``lock`` on every change that can alter list
         # membership; the O(N) visible/stats work is cached against it
@@ -430,7 +435,23 @@ class Model:
                              list[tuple[str, filedb.TicketId, float]] | None,
                              list[tuple[str, filedb.TicketId]]]] = []
         any_rescanned = False
+        writer_updates: dict[str, set[str]] = {}
         for repo, db in self.sides:
+            doc = db.root / agent.WRITE_ACCESS_DOC
+            try:
+                st = doc.stat()
+                stamp = st.st_mtime_ns
+            except OSError:
+                stamp = None
+            if self._writers_read.get(repo, ()) != stamp:
+                if stamp is None or st.st_mtime < now - 2.0:
+                    self._writers_read[repo] = stamp
+                writers = db.read(doc) if stamp else None
+                logins = {login for login in (writers.get("logins") or ()
+                                              if isinstance(writers, dict) else ())
+                          if isinstance(login, str)}
+                if logins != self._writers.get(repo, set()):
+                    writer_updates[repo] = logins
             for state in (*filedb.STATES, filedb.ITEM_STATE):
                 try:
                     dir_mtime = (db.root / state).stat().st_mtime
@@ -458,7 +479,7 @@ class Model:
                     stat_listing = None
                     listing = cached[1]
                 listings.append((repo, state, db, stat_listing, listing))
-        if not any_rescanned and not self.missing:
+        if not any_rescanned and not self.missing and not writer_updates:
             # every dir unchanged: same membership, same content, same
             # request set -- the poll is over after a dozen stats, and
             # the per-ticket work below never scales with a quiet 100k
@@ -514,7 +535,7 @@ class Model:
             read_ticket(key, state, db, mtime)
         status_updates: list[tuple[tuple[str, str, filedb.TicketId],
                                    dict]] = []
-        mergers: dict[str, set[str]] = {}
+        merged: dict[str, set[str]] = {}
         for key, db, mtime in snaps:
             if self._snap_read.get(key) == mtime:
                 continue
@@ -531,7 +552,7 @@ class Model:
                        "activity_by": _activity_by(snap),
                        "content_at": max(_activity_by(snap, _CONTENT_KINDS).values(),
                                          default=None)}))
-            mergers.setdefault(key[0], set()).update(_mergers_of(snap))
+            merged.setdefault(key[0], set()).update(_mergers_of(snap))
         dbs = dict(self.sides)
         removed = []
         for key, item in self.items.items():
@@ -560,14 +581,18 @@ class Model:
                             key[2], misses)
                 removed.append(key)
         if not updates and not removed and not status_updates \
-                and requested == self.requested:
+                and not writer_updates and requested == self.requested:
             return
         with self.lock:
             self.revision += 1
             self.requested = requested
             self.status.update(status_updates)
-            for repo, logins in mergers.items():
-                self.mergers.setdefault(repo, set()).update(logins)
+            self._writers.update(writer_updates)
+            for repo, logins in merged.items():
+                self._merged.setdefault(repo, set()).update(logins)
+            for repo in {*writer_updates, *merged}:
+                self.mergers[repo] = self._merged.get(repo, set()) \
+                    & self._writers.get(repo, set())
             for key, state, data, error in updates:
                 item = self.items.get(key)
                 if item is None:

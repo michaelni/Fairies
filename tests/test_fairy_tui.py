@@ -51,6 +51,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import agent  # noqa: E402
 import blessed  # noqa: E402
 import diff_render  # noqa: E402
 import fairy_tui  # noqa: E402
@@ -1038,10 +1039,15 @@ class StatusColumnTests(DbCase):
         self.model.poll()
         self.assertIn("#5       a21", self.rows()[0])
 
+    def writers(self, *logins: str) -> None:
+        self.db.write(self.db.root / agent.WRITE_ACCESS_DOC,
+                      {"logins": list(logins)})
+
     def test_the_second_age_is_the_last_activity_of_a_merger(self) -> None:
-        """A merger is whoever merged a PR in the snapshots; the age
-        comes from the snapshot's discussion and events, so both are
-        right as soon as the snapshots land."""
+        """A merger is whoever merged a PR in the snapshots and holds
+        write access per the agent's document; the age comes from the
+        snapshot's discussion and events, so all of it is right as soon
+        as the files land."""
         from datetime import datetime, timedelta, timezone
         now = datetime.now(timezone.utc)
         day = lambda n: (now - timedelta(days=n)).isoformat()
@@ -1070,6 +1076,9 @@ class StatusColumnTests(DbCase):
             "discussion": [{"kind": "state", "state": "merged",
                             "author": "alice", "created_at": day(9)}]})
         self.model.poll()
+        self.assertIn("  1d       ", self.rows()[0])
+        self.writers("alice", "bob", "carol")
+        self.model.poll()
         self.assertIn("  1d   2d  ", self.rows()[0])
         self.assertIn("  1d       ", self.rows()[1])
         self.db.push("items", "pr", "8", {
@@ -1079,6 +1088,10 @@ class StatusColumnTests(DbCase):
         self.model.poll()
         self.assertIn("  1d   1d  ", self.rows()[0])
         self.assertIn("  1d   1d  ", self.rows()[1])
+        self.writers("alice")
+        self.model.poll()
+        self.assertIn("  1d   2d  ", self.rows()[0])
+        self.assertIn("  1d       ", self.rows()[1])
 
     def test_mergers_names_are_styled_brighter(self) -> None:
         self.db.push("reviewed", "pr", "4", dict(
@@ -1092,12 +1105,18 @@ class StatusColumnTests(DbCase):
             "state": "merged", "author": "carol",
             "discussion": [{"kind": "state", "state": "merged",
                             "author": "bob"}]})
+        names = ("alice", "bob", "dave")
+
+        def list_styles() -> dict[str, str]:
+            return {text.strip(): style
+                    for row in make_ui(self.model).list_rows()[1:]
+                    for style, text in row if text.strip() in names}
+        self.model.poll()
+        self.assertEqual(list_styles(), {"alice": "label", "bob": "label"})
+        self.writers("bob", "carol")
         self.model.poll()
         ui = make_ui(self.model)
-        names = ("alice", "bob", "dave")
-        styles = {text.strip(): style for row in ui.list_rows()[1:]
-                  for style, text in row if text.strip() in names}
-        self.assertEqual(styles, {"alice": "label", "bob": "merger"})
+        self.assertEqual(list_styles(), {"alice": "label", "bob": "merger"})
         styles = {text: style for line in ui.detail_lines(100)
                   for style, text in line if text in names}
         self.assertEqual(styles, {"dave": "text", "bob": "merger"})

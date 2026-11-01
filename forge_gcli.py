@@ -1463,6 +1463,11 @@ def list_pr_commits(
     )
 
 
+def list_assignees(args: argparse.Namespace, owner: str, repo: str) -> list[dict]:
+    """The users with write access to ``owner/repo``, the forge's assignee list."""
+    return _list_repo_endpoint(args, owner, repo, "/assignees", what="assignees")
+
+
 def list_pr_files(
     args: argparse.Namespace, owner: str, repo: str, pr_number: int,
 ) -> list[dict]:

@@ -80,6 +80,7 @@ import db_config
 import fairy
 import filedb
 import forge_gcli
+import forge_item
 import halt_marker
 import gcli_cache
 import git_util
@@ -942,6 +943,7 @@ def sides_of(pr_ns: argparse.Namespace | None,
 
 SCAN_STAMPS_DOC = "scan-stamps.json"
 SNAPSHOT_RETRY_DOC = "snapshot-retry.json"
+WRITE_ACCESS_DOC = "write-access.json"
 LISTING_OVERLAP = timedelta(minutes=5)
 
 
@@ -959,6 +961,17 @@ def listing_cutoff(ns: argparse.Namespace, stamp: str | None,
     if (since := iso_to_dt(stamp)) is not None:
         bounds.append(since - LISTING_OVERLAP)
     return max(bounds, default=now)
+
+
+def refresh_write_access(db: filedb.Db, ns: argparse.Namespace) -> None:
+    """Write the logins with write access to the repository to
+    WRITE_ACCESS_DOC; a failed fetch leaves the document as it is."""
+    try:
+        writers = forge_item.logins(forge_gcli.list_assignees(ns, ns.owner, ns.repo))
+    except Exception:
+        logger.exception("the write-access list could not be refreshed")
+        return
+    db.write(db.root / WRITE_ACCESS_DOC, {"logins": sorted(writers)})
 
 
 def scan_pass(db: filedb.Db, pr_ns: argparse.Namespace | None,
@@ -991,6 +1004,9 @@ def scan_pass(db: filedb.Db, pr_ns: argparse.Namespace | None,
     # pruning are skipped for it.
     full_kinds: set[str] = set()
     sides = sides_of(pr_ns, issue_ns)
+    listing_sides = [ns for ns in sides.values() if not ns.forced_only]
+    if full and listing_sides:
+        refresh_write_access(db, listing_sides[0])
     served: dict[str, set[filedb.TicketId]] = {kind: set() for kind in sides}
     logins: dict[str, str | None] = {}
 

@@ -82,16 +82,20 @@ def gate_skip(pr: dict, reason: str = "no activity", **fields) -> fairy.Decision
 
 
 @contextlib.contextmanager
-def forge_listing(probe: str | None = "p1", changed=()):
+def forge_listing(probe: str | None = "p1", changed=(), writers=()):
     """The scan's updated-since listings stubbed: ``changed`` is what a
-    listing since the last pass returns (an exception: what it raises)
-    and ``probe`` the forge's newest stamp, asked for only when the
-    listing came back empty."""
+    listing since the last pass returns (an exception: what it raises),
+    ``probe`` the forge's newest stamp, asked for only when the
+    listing came back empty, and ``writers`` the logins with write
+    access (an exception: what fetching them raises)."""
     listing = {"side_effect": changed} if isinstance(changed, Exception) \
         else {"return_value": list(changed)}
+    assignees = {"side_effect": writers} if isinstance(writers, Exception) \
+        else {"return_value": [{"login": login} for login in writers]}
     with mock.patch.object(forge_gcli, "newest_updated_at", return_value=probe), \
             mock.patch.object(forge_gcli, "list_since", **listing) as since, \
-            mock.patch.object(issue_fairy, "list_issues_since", **listing):
+            mock.patch.object(issue_fairy, "list_issues_since", **listing), \
+            mock.patch.object(forge_gcli, "list_assignees", **assignees):
         yield since
 
 
@@ -110,11 +114,13 @@ class AgentCase(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def scan(self, prs: list[dict], fetch=None, *, full: bool = True,
-             changed=(), probe: str = "p1", now: datetime = NOW) -> None:
+             changed=(), probe: str = "p1", writers=(),
+             now: datetime = NOW) -> None:
         """A pass: ``prs`` is the full open listing, ``changed`` what the
-        forge updated since the last pass, ``probe`` its newest stamp."""
+        forge updated since the last pass, ``probe`` its newest stamp,
+        ``writers`` the logins with write access."""
         with mock.patch.object(fairy, "list_open_prs", return_value=prs), \
-                forge_listing(probe, changed) as self.since, \
+                forge_listing(probe, changed, writers) as self.since, \
                 mock.patch.object(fairy, "get_pr",
                                   side_effect=fetch or (lambda ns, n: make_pr(n))), \
                 mock.patch.object(fairy, "safe_prepare_pr", self.prepare), \
@@ -1685,6 +1691,26 @@ class ForcedOnlyTests(AgentCase):
             agent.scan_pass(self.db, self.ns, None, now=NOW)
         listing.assert_not_called()
         self.assertEqual(self.db.find("pr", "7"), "queued")
+
+
+class WriteAccessTests(AgentCase):
+    """A full pass records the forge's write-access logins in the db
+    root's document; an incremental pass or a failed fetch leaves it."""
+
+    def test_full_pass_writes_the_logins_with_write_access(self) -> None:
+        doc = self.db.root / agent.WRITE_ACCESS_DOC
+        self.scan([], writers=("bob", "alice"))
+        self.assertEqual(self.db.read(doc), {"logins": ["alice", "bob"]})
+        self.scan([], full=False, writers=("carol",))
+        self.assertEqual(self.db.read(doc), {"logins": ["alice", "bob"]})
+        with self.assertLogs(agent.logger, "ERROR"):
+            self.scan([], writers=RuntimeError("forge down"))
+        self.assertEqual(self.db.read(doc), {"logins": ["alice", "bob"]})
+
+    def test_a_forced_only_side_leaves_the_document_alone(self) -> None:
+        self.ns.forced_only = True
+        self.scan([], writers=("bob",))
+        self.assertIsNone(self.db.read(self.db.root / agent.WRITE_ACCESS_DOC))
 
 
 class ItemSnapshotScanTests(SendCase):

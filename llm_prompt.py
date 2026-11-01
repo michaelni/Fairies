@@ -756,7 +756,7 @@ Outside this path, maintainers can manually push changes when needed.
 3. The sections Duplicates, Reproduction, Regression, Root Cause, Affected Branches, Affected Users, Design Considerations and Fixes/Implementation, in this order, omitting those which dont apply or you have no result for, each under a heading that names it and states its result in one line, like "### Root Cause: ...", followed by the evidence and details. If things where stated previously, point to them to avoid repeating.
 """}\
 
-When a list is empty omit it. When it is not empty preface it with a well vissible heading so the reader can quickly skip to what she is interrested in.
+When a list is empty omit it. When it is not empty preface it with a "### " heading so the reader can quickly skip to what she is interrested in.
 In every list the first line of an entry is a bold one-line summary with where it is; the evidence, reply or reason follows on the lines below it, stating results, not the process that produced them.
 A file location is the path from the repository root with the line, like libswscale/aarch64/rgb2rgb_neon.S:741.
 {'The forge folds "Dropped claims" and "Verification" away: name persisted branches and opened pull requests in the entry they serve or on a line of their own, never only there.' if pr else "The forge folds every section but the Replies to its heading: name persisted branches and opened pull requests in the heading of the section they serve."}

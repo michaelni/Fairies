@@ -280,6 +280,13 @@ class RenderMarkdownTests(unittest.TestCase):
             "▾ Verification", "ran fate", "• ▾ inner", "inner body", "after"])
         self.assertEqual([x.fold for x in lines if isinstance(x, FoldHeader)], [0, 1, 2])
 
+    def test_a_heading_in_the_summary_keeps_its_heading_style(self) -> None:
+        self.assertEqual(tui_core._inline("<h3>Verification: <code>fate</code> passes</h3>"),
+                         [("h3", "Verification: "), ("code", "fate"), ("h3", " passes")])
+        lines = render_markdown("<details><summary><h3>Verification</h3></summary>\n\nbody\n</details>\n",
+                                width=60)
+        self.assertEqual(lines, [[("fold", "▸ "), ("h3", "Verification")]])
+
     def test_a_block_without_summary_keeps_its_header(self) -> None:
         lines = render_markdown("<details><summary></summary>\n\nbody\n</details>\n", width=60)
         self.assertEqual([(x.fold, x) for x in lines], [(0, [("fold", "▸ ")])])

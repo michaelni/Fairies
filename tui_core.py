@@ -301,15 +301,17 @@ _INLINE_RE = re.compile(
     r"(\*\*\*.+?\*\*\*|\*\*.+?\*\*|\*[^*\s][^*]*\*|~~.+?~~|`[^`]+`"
     r"|\[[^\]]+\]\([^)\s]+\)|https?://[^\s)\]>]+"
     r"|<b>.+?</b>|<strong>.+?</strong>|<i>.+?</i>|<em>.+?</em>|<code>.+?</code>"
-    r"|<a href=\"[^\"]*\">.+?</a>)"
+    r"|<h[1-6]>.+?</h[1-6]>|<a href=\"[^\"]*\">.+?</a>)"
 )
-_HTML_SPAN_RE = re.compile(r'<(b|strong|i|em|code|a)(?: href="([^"]*)")?>(.*)</\1>', re.DOTALL)
-_HTML_SPAN_STYLES = {"b": "bold", "strong": "bold", "i": "italic", "em": "italic"}
+_HTML_SPAN_RE = re.compile(r'<(b|strong|i|em|code|a|h[1-6])(?: href="([^"]*)")?>(.*)</\1>', re.DOTALL)
+_HTML_SPAN_STYLES = {"b": "bold", "strong": "bold", "i": "italic", "em": "italic",
+                     "h1": "h1", "h2": "h2", "h3": "h3", "h4": "h4", "h5": "h4", "h6": "h4"}
 
 
 def _inline(text: str, base: str = "text") -> list[tuple[str, str]]:
     """Styled segments of one line: markdown spans, the inline HTML a
-    forge renders (b, strong, i, em, code, a) and character entities."""
+    forge renders (b, strong, i, em, code, a, h1-h6) and character
+    entities."""
     segs: list[tuple[str, str]] = []
     for part in _INLINE_RE.split(text):
         if not part:

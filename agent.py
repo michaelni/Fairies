@@ -479,7 +479,7 @@ def _review_stands(kind: str, ticket: dict, item: dict,
             ticket.get("expected_patch_ids"), ticket.get("body")) \
             or fairy.changed_only_by(
                 ticket.get("review_requesters") or (), snapshot,
-                ticket.get("expected_updated_at"), ticket.get("body"))
+                ticket.get("expected_updated_at"))
     return stands
 
 
@@ -1262,6 +1262,8 @@ def _unseen_changes_note(ns: argparse.Namespace, ticket: dict,
                 if entry["kind"] in _UNSEEN_CHANGE_WORDS
                 and (not entry["kind"].startswith("label_")
                      or entry["label"] in ns.triage_labels)]
+    if snapshot["body"] != ticket.get("body"):
+        changes.append("description edited")
     return (f"\n\nThis review did not see the changes made after it "
             f"started: {', '.join(changes)}" if changes else "")
 

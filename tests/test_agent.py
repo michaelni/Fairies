@@ -1111,11 +1111,12 @@ class RequestedReviewSendTests(RebasedSeriesCase):
         self.assertEqual(self.db.get("reviewed", "pr", "1")["send_blocked"],
                          "PR head changed")
 
-    def test_a_description_edit_blocks(self) -> None:
+    def test_a_description_edit_is_named_beside_new_commits(self) -> None:
         self.git_series_patch_ids.return_value = ["p2"]
-        self.send_changed(body="edited").assert_not_called()
-        self.assertEqual(self.db.get("reviewed", "pr", "1")["send_blocked"],
-                         "PR head changed")
+        decision = self.send_changed(body="edited").call_args.args[1]
+        self.assertEqual(decision.llm_message, "m\n\nThis review did not see "
+                         "the changes made after it started: new commits, "
+                         "description edited")
 
     def test_the_operators_y_keeps_the_approval_and_names_new_commits(self) -> None:
         self.git_series_patch_ids.return_value = ["p2"]
@@ -1216,10 +1217,13 @@ class UnaffectingChangeSendTests(SendCase):
     def test_a_label_change_posts(self) -> None:
         self.send_updated([LABEL]).assert_called_once()
 
-    def test_a_description_edit_beside_a_label_change_blocks(self) -> None:
-        self.send_updated([LABEL], body="edited").assert_not_called()
-        self.assertEqual(self.db.get("reviewed", "pr", "1")["send_blocked"],
-                         "PR updated_at changed")
+    def test_a_description_edit_posts_with_a_note(self) -> None:
+        decision = self.send_updated([], body="edited").call_args.args[1]
+        self.assertEqual(decision.llm_message, "m\n\nThis review did not see "
+                         "the changes made after it started: description edited")
+
+    def test_a_description_edit_beside_a_label_change_posts(self) -> None:
+        self.send_updated([LABEL], body="edited").assert_called_once()
 
     def test_a_milestone_change_posts(self) -> None:
         self.send_updated([LABEL, MILESTONE]).assert_called_once()

@@ -1080,21 +1080,21 @@ def review_unaffected_since(snapshot: dict | None, sampled_at: str | None,
     ``snapshot``: nothing of ``VOIDING_KINDS`` (new words, a state or
     target-branch change), no timeline entry the discussion does not
     carry, pushes only if they kept the series (``series_kept``) -- and
-    at least one entry, an update with nothing recorded behind it is
-    unexplained -- and the description still ``expected_body``. An
-    issue, which has no head, passes None for ``expected_head_sha`` and
-    ``expected_patch_ids``. False when ``snapshot`` or ``sampled_at`` is
-    unknown."""
+    at least one entry or a description no longer ``expected_body``, an
+    update with nothing recorded behind it is unexplained. An issue,
+    which has no head, passes None for ``expected_head_sha`` and
+    ``expected_patch_ids``. False when ``snapshot``, ``sampled_at`` or
+    ``expected_body`` is unknown."""
     sampled = iso_to_dt(sampled_at)
-    if snapshot is None or sampled is None:
+    if snapshot is None or sampled is None or expected_body is None:
         return False
     kinds = {entry["kind"] for entry in snapshot["discussion"]
              if discussion_time(entry) > sampled}
     types = {event["type"] for event in snapshot["events"]
              if discussion_time(event) > sampled}
-    return (bool(kinds) and not kinds & VOIDING_KINDS
+    return ((bool(kinds) or snapshot["body"] != expected_body)
+            and not kinds & VOIDING_KINDS
             and types <= _STANDING_EVENTS
-            and snapshot["body"] == expected_body
             and series_kept(snapshot, expected_head_sha, expected_patch_ids))
 
 
@@ -1109,17 +1109,16 @@ def series_kept(snapshot: dict, expected_head_sha: str | None,
 
 
 def changed_only_by(logins: Sequence[str], snapshot: dict | None,
-                    sampled_at: str | None, expected_body: str | None) -> bool:
+                    sampled_at: str | None) -> bool:
     """Whether, per the PR's items/ ``snapshot``, something arrived after
-    ``sampled_at``, all of it from ``logins``, and the description is
-    still ``expected_body``. False when either is unknown."""
+    ``sampled_at``, all of it from ``logins``. False when either is
+    unknown."""
     sampled = iso_to_dt(sampled_at)
     if snapshot is None or sampled is None:
         return False
     later = [entry for entry in snapshot["discussion"] + snapshot["events"]
              if discussion_time(entry) > sampled]
-    return (bool(later) and snapshot["body"] == expected_body
-            and all(entry.get("author") in logins for entry in later))
+    return bool(later) and all(entry.get("author") in logins for entry in later)
 
 
 def check_pr_still_unchanged(
@@ -1144,8 +1143,7 @@ def check_pr_still_unchanged(
     unaffected = review_unaffected_since(
         snapshot, decision.expected_pr_updated_at, decision.expected_head_sha,
         decision.expected_patch_ids, decision.expected_body) or changed_only_by(
-        decision.review_requesters, snapshot, decision.expected_pr_updated_at,
-        decision.expected_body)
+        decision.review_requesters, snapshot, decision.expected_pr_updated_at)
     if head_moved and not unaffected:
         return "PR head changed"
     if (decision.expected_pr_updated_at is not None

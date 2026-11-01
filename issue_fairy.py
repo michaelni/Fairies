@@ -477,8 +477,7 @@ def check_issue_still_unchanged(
             snapshot, decision.expected_pr_updated_at, None, None,
             decision.expected_body)
         and not fairy.changed_only_by(
-            decision.review_requesters, snapshot,
-            decision.expected_pr_updated_at, decision.expected_body)
+            decision.review_requesters, snapshot, decision.expected_pr_updated_at)
     ):
         return "issue updated_at changed"
     return None

@@ -1744,6 +1744,8 @@ class UILoop:
         head += [[("text", status_line[:width])]]
         if data.get("reason"):
             head += self._markdown(item, f"reason: {data['reason']}", width, "head")
+        sampled_note = (f"sampled {'for the review ' if review else ''}"
+                        f"{_when(data.get('sampled_at'))}")
         for fieldname in ("cancelled_ci_contexts", "blocked_ci_contexts",
                           "external_approvers"):
             vals = data.get(fieldname) or []
@@ -1793,9 +1795,7 @@ class UILoop:
                 review_at = entries_before(posted)
         if disc:
             tail += [[], [("h3", f"discussion ({len(disc)})"[:width])]]
-            separator = [("sampled", (
-                f"── sampled {'for the review ' if review else ''}"
-                f"{_when(data.get('sampled_at'))} ──")[:width])]
+            separator = [("sampled", f"── {sampled_note} ──"[:width])]
             for i, c in enumerate(disc):
                 if i == separator_at:
                     tail += [[], separator]

@@ -2725,11 +2725,11 @@ def prepare_pr(
     # The reviewer identity's own change request is its verdict, not a
     # blocker: whether the pushes and replies since then warrant a new
     # review is the triager's call.
-    has_blocker = any(
-        rs.state == "CHANGES_REQUESTED"
-        for login, rs in states.items() if login != self_login
+    blockers = sorted(
+        login for login, rs in states.items()
+        if rs.state == "CHANGES_REQUESTED" and not rs.stale and login != self_login
     )
-    if not has_blocker and pr.get("mergeable"):
+    if not blockers and pr.get("mergeable"):
         # Stale approvals are excluded: the forge no longer counts them
         # towards mergeability, so listing the PR as "approved and
         # waiting to be merged" would tell the operator to merge
@@ -2810,15 +2810,11 @@ def prepare_pr(
             return skip(f"own pull request, already reviewed {own_posts} times",
                         last_activity_value=last_activity)
 
-    # ``states`` and ``has_blocker`` were computed earlier (right after
+    # ``states`` and ``blockers`` were computed earlier (right after
     # ``last_activity``) so the end-of-run external-approvers summary
     # could see backoff'd / forced-review PRs. Re-use the same value
     # here.
-    if has_blocker:
-        blockers = sorted(
-            login for login, rs in states.items()
-            if rs.state == "CHANGES_REQUESTED" and login != self_login
-        )
+    if blockers:
         return skip(f"outstanding change requests from: {', '.join(blockers)}", last_activity_value=last_activity)
 
     head_ref = get_pr_head_ref(pr)

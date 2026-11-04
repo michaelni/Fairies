@@ -217,6 +217,14 @@ class ChangeRequestGateTests(PrepareCase):
                          "matches all rules; CI contexts=1; "
                          "--llm-review-cmd not set (no approval)")
 
+    def test_a_dismissed_change_request_does_not(self) -> None:
+        dismissed = dict(CHANGE_REQUEST, dismissed=True)
+        decision = self.prepare("", statuses=GREEN_CI, self_login="fairy",
+                                reviews=[dismissed])
+        self.assertEqual(decision.reason,
+                         "matches all rules; CI contexts=1; "
+                         "--llm-review-cmd not set (no approval)")
+
 
 class ApproveMessageTests(unittest.TestCase):
     """--approve-message rides on the gcli approve command as the -T

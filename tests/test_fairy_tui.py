@@ -1997,6 +1997,17 @@ class DetailTests(DbCase):
         self.assertIn("reason: ci red", text)
         self.assertIn("cancelled ci contexts: job1", text)
 
+    def test_posted_ticket_marks_its_ci_contexts_as_sampled(self) -> None:
+        self.model.filter_mode = "all"
+        self.db.push("posted", "pr", "5", verdict(
+            5, blocked_ci_contexts=["Lint / Pre-Commit"],
+            posted_at="2026-07-20T01:00:00+00:00"))
+        self.model.poll()
+        text = self._detail_text()
+        self.assertIn("blocked ci contexts (sampled for the review 2026-07-19",
+                      text)
+        self.assertIn("): Lint / Pre-Commit", text)
+
     def test_review_age_is_shown(self) -> None:
         self.db.push("reviewed", "pr", "5", verdict(5))
         self.model.poll()

@@ -1749,9 +1749,13 @@ class UILoop:
         for fieldname in ("cancelled_ci_contexts", "blocked_ci_contexts",
                           "external_approvers"):
             vals = data.get(fieldname) or []
-            if vals:
-                head.append([("label", fieldname.replace("_", " ") + ": "),
-                             ("text", ", ".join(map(str, vals))[:width])])
+            if not vals:
+                continue
+            label = fieldname.replace("_", " ")
+            values = ", ".join(map(str, vals))
+            head.append([("sc_dim", f"{label} ({sampled_note}): {values}"[:width])]
+                        if review else
+                        [("label", label + ": "), ("text", values[:width])])
         head.append([])
         tail: list[tui_core.StyledLine] = []
         disc = shown.get("discussion") or []

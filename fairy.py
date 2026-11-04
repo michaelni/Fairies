@@ -329,6 +329,7 @@ class PreparedPR:
     # manual rerun / unblock in the UI.
     cancelled_ci_contexts: tuple[str, ...] = ()
     blocked_ci_contexts: tuple[str, ...] = ()
+    ci_pending: bool = False
     # Same semantics as on ``Decision``; carried through the LLM path
     # and patched onto the resulting ``Decision`` at the funnel point
     # in ``safe_apply_llm_review_to_prepared``.
@@ -2761,8 +2762,10 @@ def prepare_pr(
         ci_triage_payload: JsonObject | None = None
         cancelled_ctxs: tuple[str, ...] = ()
         blocked_ctxs: tuple[str, ...] = ()
+        ci_pending = False
         if head_ref_for_ci:
             raw_for_ci = list_commit_statuses(args, head_ref_for_ci)
+            ci_pending = has_pending_ci(raw_for_ci)
             fd = build_ci_failure_details(
                 raw_for_ci, base_url=pr.get("html_url") or ""
             )
@@ -2791,6 +2794,7 @@ def prepare_pr(
             ci_triage=ci_triage_payload,
             cancelled_ci_contexts=cancelled_ctxs,
             blocked_ci_contexts=blocked_ctxs,
+            ci_pending=ci_pending,
             external_approvers=external_approvers,
             ignore_triage_skip=is_forced,
             force_engage=is_forced and args.force_engage,
@@ -2966,6 +2970,7 @@ def prepare_pr(
             ci_triage=ci_payload,
             cancelled_ci_contexts=cancelled_ctxs,
             blocked_ci_contexts=blocked_ctxs,
+            ci_pending=pending,
             external_approvers=external_approvers,
         )
 
@@ -2985,6 +2990,7 @@ def prepare_pr(
         discussion=build_llm_discussion(reviews, comments, review_comments, timeline),
         reviewer_username=self_login,
         reactions=reactions,
+        ci_pending=pending,
         external_approvers=external_approvers,
     )
 

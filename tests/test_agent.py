@@ -197,11 +197,78 @@ class TicketRoutingTests(AgentCase):
         self.assertEqual(t["sampled_at"], NOW.isoformat())
         self.assertEqual(t["expected_updated_at"], make_pr(1)["updated_at"])
 
+    def test_a_queued_payload_is_sampled_again_by_a_full_pass(self) -> None:
+        self.scan([make_pr(1)])
+        self.db.update("queued", "pr", "1", lambda d: d.update(skip_backoff_h=24))
+        self.prepare.side_effect = lambda ns, pr, **kw: dataclasses.replace(
+            prepared_for(pr), base_reason="later")
+        self.scan([make_pr(1)], now=NOW + timedelta(hours=1))
+        t = self.db.get("queued", "pr", "1")
+        self.assertEqual(t["prepared"]["base_reason"], "later")
+        self.assertEqual(t["sampled_at"], (NOW + timedelta(hours=1)).isoformat())
+        self.assertEqual(t["skip_backoff_h"], 24)
+
+    def test_an_incremental_pass_samples_a_changed_queued_item_again(self) -> None:
+        self.scan([make_pr(1)])
+        self.prepare.reset_mock()
+        self.scan([], full=False, changed=[dict(make_pr(1), updated_at="2026-07-19T11:00:00Z")])
+        self.assertEqual(self.prepare.call_args.args[1]["number"], 1)
+
+    def test_an_incremental_pass_samples_a_queued_item_again_while_its_ci_ran(self) -> None:
+        self.prepare.side_effect = lambda ns, pr, **kw: dataclasses.replace(
+            prepared_for(pr), ci_pending=True)
+        self.scan([make_pr(1)])
+        self.assertTrue(self.db.get("queued", "pr", "1")["ci_pending"])
+        self.prepare.reset_mock()
+        self.scan([], full=False)
+        self.assertEqual(self.prepare.call_args.args[1]["number"], 1)
+
+    def test_an_incremental_pass_leaves_an_unchanged_queued_item_alone(self) -> None:
+        self.scan([make_pr(1)])
+        self.prepare.reset_mock()
+        self.scan([], full=False)
+        self.prepare.assert_not_called()
+
+    def test_a_queued_item_the_gates_now_skip_leaves_the_queue(self) -> None:
+        self.scan([make_pr(1)])
+        self.prepare.side_effect = lambda ns, pr, **kw: gate_skip(pr)
+        self.scan([make_pr(1)])
+        self.assertEqual(self.db.find("pr", "1"), "skipped")
+
+    def test_a_failed_sampling_keeps_the_queued_payload(self) -> None:
+        self.scan([make_pr(1)])
+        self.thread.side_effect = RuntimeError("forge down")
+        self.prepare.side_effect = fairy.safe_prepare_pr
+        self.scan([make_pr(1)])
+        self.assertIsNotNone(self.db.get("queued", "pr", "1")["prepared"])
+
+    def test_a_forced_queued_ticket_keeps_its_gate_bypass(self) -> None:
+        self.db.push("requests", "pr", "1", {"action": "rerun"})
+        self.scan([make_pr(1)])
+        self.prepare.side_effect = lambda ns, pr, **kw: (
+            prepared_for(pr) if pr["number"] in ns.force_review_prs else gate_skip(pr))
+        self.scan([make_pr(1)])
+        self.assertTrue(self.db.get("queued", "pr", "1")["forced"])
+        self.assertEqual(self.ns.force_review_prs, set())
+
+    def test_a_forced_queued_ticket_of_a_closed_item_is_cancelled(self) -> None:
+        self.db.push("requests", "pr", "9", {"action": "rerun"})
+        self.scan([make_pr(9)])
+        self.scan([make_pr(1)], fetch=lambda ns, n: dict(make_pr(n), state="closed"))
+        self.assertEqual(self.db.get("cancelled", "pr", "9")["reason"],
+                         "closed without merge")
+
     def test_limit_caps_queued_and_persists_nothing(self) -> None:
         self.ns.limit = 2
         self.scan([make_pr(n) for n in (1, 2, 3)])
         self.assertEqual(self.db.list_state("queued"), [("pr", "1"), ("pr", "2")])
         self.assertIsNone(self.db.find("pr", "3"))
+
+    def test_sampling_a_queued_payload_again_does_not_count_against_the_limit(self) -> None:
+        self.ns.limit = 1
+        self.scan([make_pr(1)])
+        self.scan([make_pr(1), make_pr(2)])
+        self.assertEqual(self.db.list_state("queued"), [("pr", "1"), ("pr", "2")])
 
     def test_forge_forced_review_bypasses_the_limit(self) -> None:
         """A REQUEST_REVIEW / mention must not starve behind stale

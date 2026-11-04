@@ -33,8 +33,10 @@ The repo agent: one process per repository, PRs and issues together.
 Each scan pass lists the forge, runs the gates, and routes every
 candidate into a filedb state: gate outcomes become small tickets in
 skipped/ci-blocked/merge-ready/awaiting-approver, gate survivors get a
-full LLM payload in queued/ -- capped by the per-kind --limit, which
-counts exactly the tickets entering queued/. LLM skip verdicts wait
+full LLM payload in queued/, sampled again by every later pass that
+gates the item, until a worker claims it -- capped by the per-kind
+--limit, which counts exactly the tickets entering queued/. LLM skip
+verdicts wait
 out a doubling backoff in skipped/ and re-queue with the doubled
 backoff in the ticket. A reviewed/ verdict stands until the operator
 moves it; only auto mode requeues one whose item changed (guard
@@ -411,6 +413,10 @@ def scan_side(db: filedb.Db, ns: argparse.Namespace, kind: str,
     items = [i for i in items if str(i.get("number")).isdigit()]
     open_set = {(kind, int(i["number"])) for i in items}
     open_set |= {(kind, n) for n in forced_ns}
+    requeued_forced = {filedb.forge_number(n) for k, n in db.list_state("queued")
+                       if k == kind and filedb.is_base(n)
+                       and (db.get("queued", k, n) or {}).get("forced")} - forced_ns
+    forced_ns |= requeued_forced
 
     limit = int(getattr(ns, "limit", 0) or 0)
     try:
@@ -422,7 +428,7 @@ def scan_side(db: filedb.Db, ns: argparse.Namespace, kind: str,
                     template_only=template_only,
                     serve_operator=serve_operator)
     finally:
-        forced_ns -= added_forced
+        forced_ns -= added_forced | requeued_forced
     return open_set
 
 
@@ -511,11 +517,12 @@ def _scan_items(db, ns, kind, items, *, now, cache, self_login, forced_ns,
                 logger.info("%s #%d is in flight (%s); that serves the request",
                             kind, number, prior)
             continue
-        if prior == "queued" and number not in forced_ns:
-            continue
         prior_data = db.get(prior, kind, token) if prior else None
         agent_post_at = _unacknowledged_agent_post_at(prior, prior_data)
         carried = {"unacknowledged_post_at": agent_post_at} if agent_post_at else {}
+        if prior == "queued" and prior_data:
+            carried.update(skip_backoff_h=prior_data["skip_backoff_h"],
+                           error_backoff_h=prior_data["error_backoff_h"])
         if prior == "reviewed" and number not in forced_ns and prior_data:
             # Any guard-matching verdict stands -- including skips that
             # carry label changes: they sit in reviewed/ awaiting the
@@ -636,8 +643,8 @@ def _scan_items(db, ns, kind, items, *, now, cache, self_login, forced_ns,
                 sampled_at = prior_data.get("sampled_at", sampled_at)
             ticket = {**gate_ticket(prepared, item, sampled_at), **carried}
             if state == "error":
-                if prior in ("posted", "cancelled", "reviewed"):
-                    # never clobber archive or a standing verdict
+                if prior in ("posted", "cancelled", "reviewed", "queued"):
+                    # never clobber archive, a standing verdict or a queued payload
                     _refresh_activity(db, prior, kind, token, prepared)
                     continue
                 ticket["error"] = prepared.reason
@@ -672,7 +679,7 @@ def _scan_items(db, ns, kind, items, *, now, cache, self_login, forced_ns,
             logger.debug("%s #%d: %s still stands; not queued",
                          kind, number, ", ".join(standing))
             continue
-        if limit and queued >= limit and number not in forced_ns \
+        if prior != "queued" and limit and queued >= limit and number not in forced_ns \
                 and not getattr(prepared, "forced_review", False):
             # nothing written: --limit never persists a skip -- but say
             # so, or the deferral is invisible everywhere
@@ -711,6 +718,7 @@ def _scan_items(db, ns, kind, items, *, now, cache, self_login, forced_ns,
             "skip_backoff_h": backoff_h,
             "error_backoff_h": error_backoff_h,
             "forced": number in forced_ns,
+            "ci_pending": getattr(prepared, "ci_pending", False),
             "prepared": fairy.prepared_to_dict(prepared),
             **carried,
         }
@@ -722,6 +730,9 @@ def _scan_items(db, ns, kind, items, *, now, cache, self_login, forced_ns,
             # forge numbers only), so a skipped sample is final
             _route(db, kind, token, "queued", dict(ticket),
                    db.find(kind, token))
+        if prior == "queued":
+            logger.info("%s #%d: queued payload sampled again", kind, number)
+            continue
         queued += 1
         logger.info("%s #%d queued (backoff %gh, %d/%s)", kind, number,
                     backoff_h, queued, limit or "inf")
@@ -904,11 +915,13 @@ def cancel_tickets(db: filedb.Db, kind: str,
                 logger.info("%s #%s cancelled: %s", kind, number, reason)
 
 
-def ci_pending_numbers(db: filedb.Db, kind: str) -> set[int]:
-    """Forge numbers whose gate ticket says the head's CI was still
-    running when the item was last looked at."""
+def refetch_numbers(db: filedb.Db, kind: str) -> set[int]:
+    """Forge numbers an incremental pass looks at although the listing
+    did not move them: items whose ticket says the head's CI was still
+    running when they were last sampled."""
     return {filedb.forge_number(number)
-            for state in ("skipped", "ci-blocked", "merge-ready", "awaiting-approver")
+            for state in ("queued", "skipped", "ci-blocked", "merge-ready",
+                          "awaiting-approver")
             for k, number in db.list_state(state)
             if k == kind and (db.get(state, k, number) or {}).get("ci_pending")}
 
@@ -1083,7 +1096,7 @@ def scan_pass(db: filedb.Db, pr_ns: argparse.Namespace | None,
                          and ((db.get(filedb.ITEM_STATE, kind, str(i["number"])) or {})
                               .get("updated_at") != i.get("updated_at")
                               or db.find(kind, str(i["number"])) is None)]
-            refetch = set() if full_side else ci_pending_numbers(db, kind) - {
+            refetch = set() if full_side else refetch_numbers(db, kind) - {
                 int(i["number"]) for i in items + closed}
             open_set |= scan_side(
                 db, ns, kind, items, now=now, cache=caches[kind],

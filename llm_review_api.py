@@ -456,9 +456,11 @@ def model_label(model: str) -> str:
     """User-facing model label.
 
     model:   reviewer name ``provider:[vendor/]model[:variant][+login]``
-    returns: the model, uppercased, e.g. ``GPT-5.4``
+    returns: the model, uppercased, a ``-`` between digits as ``.``,
+             e.g. ``GPT-5.4`` and ``CLAUDE-OPUS-5.5``
     """
-    return (model.partition("+")[0].split(":")[:2][-1].rpartition("/")[2] or "unknown").upper()
+    name = model.partition("+")[0].split(":")[:2][-1].rpartition("/")[2] or "unknown"
+    return re.sub(r"(?<=\d)-(?=\d)", ".", name).upper()
 
 
 def model_needs_diff_tripwire(model: str) -> bool:

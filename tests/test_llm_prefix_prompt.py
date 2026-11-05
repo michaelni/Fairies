@@ -60,6 +60,13 @@ class ModelLabelTests(unittest.TestCase):
                          llm_review_api.model_label("openrouter:stealth/space-bunny-alpha"))
         self.assertEqual("UNKNOWN", llm_review_api.model_label(""))
 
+    def test_dashed_version_reads_dotted(self) -> None:
+        self.assertEqual("CLAUDE-OPUS-5.5", llm_review_api.model_label("claude:claude-opus-5-5"))
+        self.assertEqual("CLAUDE-OPUS-4.6-THINKING",
+                         llm_review_api.model_label("agy:claude-opus-4-6-thinking"))
+        self.assertEqual("GPT-6-ASTRA", llm_review_api.model_label("codex:gpt-6-astra"))
+        self.assertEqual("GEMINI-4-ARGON", llm_review_api.model_label("agy:gemini-4-argon"))
+
     def test_account_suffix_stays_out_of_the_label(self) -> None:
         """A reviewer name carries the login as ``+<codex-home basename>``
         or ``+<api-key-env>``; that is deployment configuration and must

@@ -1058,7 +1058,7 @@ class SendCase(AgentCase):
         """``changed``: how the forge's item differs from the scan
         fixture at send time."""
         def live(make):
-            return lambda ns, n: dict(make(n), state="open", **(changed or {}))
+            return lambda ns, n: {**make(n), "state": "open", **(changed or {})}
         with mock.patch.object(agent.gcli_cache, "load_cache",
                                return_value=mock.Mock()), \
                 mock.patch.object(agent.gcli_cache, "save_cache"), \
@@ -1069,6 +1069,7 @@ class SendCase(AgentCase):
                             dry_run=dry_run)
 
 
+NOTE = "m\n\nThis review did not see the changes made after it started"
 PUSH = {"type": "pull_push", "created_at": "2026-07-20T00:00:00Z",
         "user": {"login": "a"}, "body": "", "commit_ids": ["h2"],
         "is_force_push": True}
@@ -1109,32 +1110,28 @@ class RebaseSendTests(RebasedSeriesCase):
         self.send_pushed().assert_called_once()
         self.assertEqual(self.db.find("pr", "1"), "posted")
 
-    def test_a_comment_beside_the_rebase_blocks(self) -> None:
+    def test_a_comment_beside_the_rebase_is_named(self) -> None:
         self.thread.return_value = ([], [
             {"user": {"login": "carol"}, "body": "ping",
              "created_at": "2026-07-20T01:00:00Z"}], [], [PUSH], {})
-        self.send_pushed().assert_not_called()
-        self.assertEqual(self.db.get("reviewed", "pr", "1")["send_blocked"],
-                         "PR head changed")
+        self.assertEqual(self.send_pushed().call_args.args[1].llm_message,
+                         NOTE + ": comments")
 
-    def test_a_push_that_changed_a_patch_blocks(self) -> None:
+    def test_a_push_that_changed_a_patch_is_named(self) -> None:
         self.git_series_patch_ids.return_value = ["p2"]
-        self.send_pushed().assert_not_called()
-        self.assertEqual(self.db.get("reviewed", "pr", "1")["send_blocked"],
-                         "PR head changed")
+        self.assertEqual(self.send_pushed().call_args.args[1].llm_message,
+                         NOTE + ": new commits")
 
-    def test_a_series_the_mirror_cannot_resolve_blocks(self) -> None:
+    def test_a_series_the_mirror_cannot_resolve_counts_as_new_commits(self) -> None:
         self.git_series_patch_ids.side_effect = RuntimeError("bad revision")
         with self.assertLogs(agent.logger, "WARNING"):
-            self.send_pushed().assert_not_called()
-        self.assertEqual(self.db.get("reviewed", "pr", "1")["send_blocked"],
-                         "PR head changed")
+            decision = self.send_pushed().call_args.args[1]
+        self.assertEqual(decision.llm_message, NOTE + ": new commits")
 
-    def test_a_verdict_without_patch_ids_blocks(self) -> None:
+    def test_a_verdict_without_patch_ids_counts_as_new_commits(self) -> None:
         self.db.push("outgoing", "pr", "1", verdict_ticket(1))
-        self.send_pushed().assert_not_called()
-        self.assertEqual(self.db.get("reviewed", "pr", "1")["send_blocked"],
-                         "PR head changed")
+        self.assertEqual(self.send_pushed().call_args.args[1].llm_message,
+                         NOTE + ": new commits")
 
 
 class RequestedReviewSendTests(RebasedSeriesCase):
@@ -1171,13 +1168,6 @@ class RequestedReviewSendTests(RebasedSeriesCase):
         self.assertEqual(decision.llm_message, "m\n\nThis review did not see "
                          "the changes made after it started: comments")
 
-    def test_a_comment_by_someone_else_blocks(self) -> None:
-        self.send_changed([{"user": {"login": "carol"}, "body": "ping",
-                            "created_at": "2026-07-20T01:00:00Z"}]
-                          ).assert_not_called()
-        self.assertEqual(self.db.get("reviewed", "pr", "1")["send_blocked"],
-                         "PR head changed")
-
     def test_a_description_edit_is_named_beside_new_commits(self) -> None:
         self.git_series_patch_ids.return_value = ["p2"]
         decision = self.send_changed(body="edited").call_args.args[1]
@@ -1202,6 +1192,56 @@ class RequestedReviewSendTests(RebasedSeriesCase):
         self.scan([self.pushed(3)])
         self.assertEqual(self.db.find("pr", "3"), "reviewed")
         self.prepare.assert_not_called()
+
+
+class ForcePushDuringReviewTests(RebasedSeriesCase):
+    """FFmpeg #25675: the author force-pushed a reworked series while the
+    review ran; the vetted verdict was parked with "PR head changed"
+    instead of auto posted. Patch-ids as the mirror resolved them."""
+    OLD_HEAD = "c47a4533a3c69b4a64470bd7813ae6aff8781028"
+    NEW_HEAD = "4b64c7fc0fe84aae8b771350bd93411a0eda63fe"
+    OLD_IDS = ["97f750c159e6063f626b782eef5fb41189a44c88",
+               "72183930fe33c0ba8f3978797103beb50b513245",
+               "f62e7247413b3a122f14ce0083edc35cd63167fb",
+               "11e97b710c68517ebc96c21eb867bfef0236bfda",
+               "40999633cb1725448cf345be99a01f72a86583bd",
+               "84333e4ccca5ffafdd5a650393f88d74d7b1bea0",
+               "3b2aa8cce5a1bc223c4e0e33d780a4eeda841cd9",
+               "b9f9b39b62ae1dc21fe0a0b5dccee3e4ecc27723",
+               "0d811b1edd2ed200626df9cacb3cd4cb309c15d6",
+               "a2996c857e8e9804e9a5dd74623123d0450b5576"]
+    NEW_IDS = ["97f750c159e6063f626b782eef5fb41189a44c88",
+               "c955399d39636bb68c85b8f58aed70d1a6c5bf0c",
+               "f62e7247413b3a122f14ce0083edc35cd63167fb",
+               "11e97b710c68517ebc96c21eb867bfef0236bfda",
+               "bd42b03ff717aabe4bb8630ea4da8cdcc4e82122",
+               "84333e4ccca5ffafdd5a650393f88d74d7b1bea0",
+               "246f080909996f111984149959e13591582d4784",
+               "11cae7c83123fa6e3747757e691a745b9d033ef7",
+               "0d811b1edd2ed200626df9cacb3cd4cb309c15d6",
+               "a2996c857e8e9804e9a5dd74623123d0450b5576"]
+
+    def test_the_vetted_approval_is_posted_as_a_comment_naming_the_push(self) -> None:
+        self.ns.vetted_auto_mode = True
+        self.git_series_patch_ids.return_value = self.NEW_IDS
+        self.thread.return_value = ([], [], [], [
+            {"type": "pull_push", "created_at": "2026-11-04T06:12:22Z",
+             "user": {"login": "dev"}, "body": "", "is_force_push": True,
+             "commit_ids": [self.OLD_HEAD, self.NEW_HEAD]}], {})
+        self.db.push("reviewed", "pr", "1", verdict_ticket(
+            1, "minor_issues_approve", expected_head_sha=self.OLD_HEAD,
+            expected_patch_ids=self.OLD_IDS,
+            expected_updated_at="2026-11-03T22:48:58Z",
+            vetting={"hold_for_human_inspection": False, "reason": "clean"}))
+        with mock.patch.object(fairy, "submit_decision_action",
+                               return_value=None) as submit:
+            self.send(pr_ns=self.ns, changed={"head": {"sha": self.NEW_HEAD},
+                                              "updated_at": "2026-11-04T06:12:22Z"})
+        decision = submit.call_args.args[1]
+        self.assertEqual((decision.action, decision.llm_message),
+                         ("comment", NOTE + ": new commits"))
+        self.assertEqual(self.db.get("posted", "pr", "1")["review"]["classification"],
+                         "reply_no_verdict")
 
 
 class MovedItemTests(AgentCase):
@@ -1263,9 +1303,9 @@ RETARGET = {"type": "change_target_branch", "created_at": "2026-07-20T00:00:00Z"
 
 class UnaffectingChangeSendTests(SendCase):
     """Housekeeping after the review -- review requests, label,
-    assignee and milestone changes and the like -- leaves the verdict
-    sendable; new words, a state change or a retarget beside them still
-    block."""
+    assignee and milestone changes and the like -- is named in the post
+    only where the model may do it itself; a change the snapshot cannot
+    name is told without naming anything."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -1295,19 +1335,20 @@ class UnaffectingChangeSendTests(SendCase):
     def test_a_milestone_change_posts(self) -> None:
         self.send_updated([LABEL, MILESTONE]).assert_called_once()
 
-    def test_a_retarget_beside_a_label_change_blocks(self) -> None:
-        self.send_updated([LABEL, RETARGET]).assert_not_called()
-        self.assertEqual(self.db.get("reviewed", "pr", "1")["send_blocked"],
-                         "PR updated_at changed")
+    def test_a_retarget_beside_a_label_change_is_named(self) -> None:
+        decision = self.send_updated([LABEL, RETARGET]).call_args.args[1]
+        self.assertEqual(decision.llm_message, NOTE + ": target branch now release")
 
-    def test_a_timeline_entry_the_discussion_drops_blocks(self) -> None:
-        self.send_updated([LABEL, {"type": "project", "user": {"login": "a"},
-                                   "created_at": "2026-07-20T00:00:00Z", "body": ""}]
-                          ).assert_not_called()
+    def test_a_timeline_entry_the_discussion_drops_is_told_unnamed(self) -> None:
+        decision = self.send_updated([
+            {"type": "project", "user": {"login": "a"},
+             "created_at": "2026-07-20T00:00:00Z", "body": ""}]).call_args.args[1]
+        self.assertEqual(decision.llm_message, NOTE)
 
     def test_a_label_change_before_the_review_explains_nothing(self) -> None:
-        self.send_updated([dict(LABEL, created_at="2026-07-19T09:00:00Z")]
-                          ).assert_not_called()
+        decision = self.send_updated(
+            [dict(LABEL, created_at="2026-07-19T09:00:00Z")]).call_args.args[1]
+        self.assertEqual(decision.llm_message, NOTE)
 
     def test_an_allowlisted_label_change_is_noted_in_the_post(self) -> None:
         self.ns.triage_labels = ["swscale"]
@@ -1382,12 +1423,11 @@ class IssueMentionSendTests(SendCase):
         self.send_mentioned([]).assert_called_once()
         self.assertEqual(self.db.find("issue", "5"), "posted")
 
-    def test_a_comment_beside_the_mentions_blocks(self) -> None:
-        self.send_mentioned([{"user": {"login": "carol"}, "body": "ping",
-                              "created_at": "2026-09-25T00:00:00Z"}]
-                            ).assert_not_called()
-        self.assertEqual(self.db.get("reviewed", "issue", "5")["send_blocked"],
-                         "issue updated_at changed")
+    def test_a_comment_beside_the_mentions_is_named(self) -> None:
+        decision = self.send_mentioned([
+            {"user": {"login": "carol"}, "body": "ping",
+             "created_at": "2026-09-25T00:00:00Z"}]).call_args.args[2]
+        self.assertEqual(decision.llm_message, NOTE + ": comments")
 
 
 class SendTests(SendCase):
@@ -1418,22 +1458,22 @@ class SendTests(SendCase):
         self.assertTrue(posted["posted_at"])
         self.assertNotIn("force_post", posted)
 
-    def test_guard_failure_manual_returns_to_reviewed_with_note(self) -> None:
+    def test_an_unexplained_move_is_told_unnamed(self) -> None:
         self.db.push("outgoing", "pr", "1", verdict_ticket(1))
-        with mock.patch.object(fairy, "submit_decision_action") as submit:
+        with mock.patch.object(fairy, "submit_decision_action",
+                               return_value=None) as submit:
             self.send(pr_ns=self.ns, changed={"updated_at": "later"})
-        submit.assert_not_called()
-        t = self.db.get("reviewed", "pr", "1")
-        self.assertEqual(t["send_blocked"], "PR updated_at changed")
+        self.assertEqual(submit.call_args.args[1].llm_message, NOTE)
+        self.assertEqual(self.db.find("pr", "1"), "posted")
 
     def test_guard_failure_auto_mode_skips_without_stalling(self) -> None:
         self.ns.auto_mode = True
         self.db.push("outgoing", "pr", "1", verdict_ticket(1, agent_promoted=True))
         with mock.patch.object(fairy, "submit_decision_action") as submit:
-            self.send(pr_ns=self.ns, changed={"head": {"sha": "h2"}})
+            self.send(pr_ns=self.ns, changed={"state": "closed"})
         submit.assert_not_called()
         t = self.db.get("skipped", "pr", "1")
-        self.assertEqual(t["send_blocked"], "PR head changed")
+        self.assertEqual(t["send_blocked"], "PR is no longer open")
         self.assertNotIn("llm_at", t)  # next scan re-gates it immediately
         self.assertEqual(t["skip_backoff_h"], 24)  # earned history kept
         self.assertNotIn("agent_promoted", t)
@@ -1444,9 +1484,9 @@ class SendTests(SendCase):
             1, agent_promoted=True,
             vetting={"hold_for_human_inspection": False, "reason": "clean"}))
         with mock.patch.object(fairy, "submit_decision_action") as submit:
-            self.send(pr_ns=self.ns, changed={"head": {"sha": "h2"}})
+            self.send(pr_ns=self.ns, changed={"state": "closed"})
             t = self.db.get("reviewed", "pr", "1")
-            self.assertEqual(t["send_blocked"], "PR head changed")
+            self.assertEqual(t["send_blocked"], "PR is no longer open")
             self.assertNotIn("agent_promoted", t)
             self.send(pr_ns=self.ns)
         submit.assert_not_called()
@@ -1456,10 +1496,10 @@ class SendTests(SendCase):
         self.ns.auto_mode = True
         self.db.push("outgoing", "pr", "1", verdict_ticket(1))
         with mock.patch.object(fairy, "submit_decision_action") as submit:
-            self.send(pr_ns=self.ns, changed={"head": {"sha": "h2"}})
+            self.send(pr_ns=self.ns, changed={"state": "closed"})
         submit.assert_not_called()
         self.assertEqual(self.db.get("reviewed", "pr", "1")["send_blocked"],
-                         "PR head changed")
+                         "PR is no longer open")
 
     def test_a_forge_refusal_parks_the_verdict_instead_of_retrying(self) -> None:
         """Production #21051: the PR author had blocked the fairy
@@ -1689,10 +1729,10 @@ class SendTests(SendCase):
         labels = [{"label": "needs docs", "op": "add", "reason": "", "post": False}]
         self.db.push("outgoing", "pr", "1", verdict_ticket(1, "skip", labels=labels))
         with mock.patch.object(fairy, "apply_triage_labels") as apply:
-            self.send(pr_ns=self.ns, changed={"updated_at": "later"})
+            self.send(pr_ns=self.ns, changed={"state": "closed"})
         apply.assert_not_called()
         t = self.db.get("reviewed", "pr", "1")
-        self.assertEqual(t["send_blocked"], "PR updated_at changed")
+        self.assertEqual(t["send_blocked"], "PR is no longer open")
 
     def test_a_label_only_post_forgets_the_cached_item(self) -> None:
         labels = [{"label": "needs docs", "op": "add", "reason": "", "post": False}]
@@ -1968,17 +2008,17 @@ class ItemSnapshotScanTests(SendCase):
                               mock.Mock(), served)
         self.assertEqual(served.call_count, 2)
 
-    def test_blocked_send_refreshes_the_snapshot(self) -> None:
-        """Production #23820: the send guard saw a comment the mirror
-        would not show until the next scan, so the block named a
-        change the UI could not display."""
+    def test_the_send_refreshes_the_snapshot(self) -> None:
+        """Production #23820: the send saw a comment the mirror would
+        not show until the next scan, so the post named a change the
+        UI could not display."""
         self.db.push("outgoing", "pr", "1", verdict_ticket(1))
         self.thread.return_value = ([], [
             {"user": {"login": "carol"}, "body": "addressed",
              "created_at": "2026-07-19T11:00:00Z"}], [], [], {})
-        self.send(pr_ns=self.ns, changed={"updated_at": "later"})
-        self.assertEqual(self.db.get("reviewed", "pr", "1")["send_blocked"],
-                         "PR updated_at changed")
+        with mock.patch.object(fairy, "submit_decision_action", return_value=None):
+            self.send(pr_ns=self.ns, changed={"updated_at": "later"})
+        self.assertEqual(self.db.find("pr", "1"), "posted")
         self.assertEqual([c["body"] for c in
                           self.db.get("items", "pr", "1")["discussion"]],
                          ["addressed"])

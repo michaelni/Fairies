@@ -161,9 +161,9 @@ class ForceReviewIssueTests(unittest.TestCase):
                                   "reply", "m")
         closed = make_issue(5, "closed")
         blocked = issue_fairy.check_issue_still_unchanged(
-            issue_ns("--force-review 5"), closed, decision, None)
+            issue_ns("--force-review 5"), closed, decision)
         unnamed = issue_fairy.check_issue_still_unchanged(
-            issue_ns(""), closed, decision, None)
+            issue_ns(""), closed, decision)
         self.assertIsNone(blocked)
         self.assertEqual(unnamed, "issue is no longer open")
 

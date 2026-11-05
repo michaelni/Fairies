@@ -221,18 +221,13 @@ def prepare(args: argparse.Namespace, issue: dict[str, object], *,
 
 
 class SendGuardTests(unittest.TestCase):
-    def test_a_requesters_follow_up_does_not_block_the_send(self) -> None:
+    def test_a_moved_issue_does_not_block_the_send(self) -> None:
         decision = fairy.Decision(
             1, "t", "a", "-", "reply", "r", None, "helpful_reply", "m",
-            expected_pr_updated_at="2026-07-09T13:00:00Z", expected_body="b",
-            review_requesters=("dolafe",))
+            expected_pr_updated_at="2026-07-09T13:00:00Z")
         current = {"state": "open", "updated_at": "2026-07-09T14:00:00Z"}
-        for login, verdict in (("dolafe", None), ("kepi", "issue updated_at changed")):
-            snapshot = {"body": "b", "events": [], "discussion": [
-                {"kind": "comment", "author": login,
-                 "created_at": "2026-07-09T14:00:00Z"}]}
-            self.assertEqual(issue_fairy.check_issue_still_unchanged(
-                make_args(), current, decision, snapshot), verdict)
+        self.assertIsNone(issue_fairy.check_issue_still_unchanged(
+            make_args(), current, decision))
 
 
 class PrepareIssueGateTests(unittest.TestCase):

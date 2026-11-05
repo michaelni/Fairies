@@ -83,7 +83,7 @@ def _check(force: bool, current: dict, *, non_open: bool = False) -> str | None:
         force_review_prs={NUMBER} if force else set(),
         force_review_non_open=non_open,
     )
-    return fairy.check_pr_still_unchanged(args, current, _decision(), None)
+    return fairy.check_pr_still_unchanged(args, current, _decision())
 
 
 class SubmitSeamTests(unittest.TestCase):
@@ -107,10 +107,6 @@ class ForcePostClosedPrTests(unittest.TestCase):
 
     def test_forced_closed_pr_posts_with_non_open_opt_in(self) -> None:
         self.assertIsNone(_check(True, _closed_pr(), non_open=True))
-
-    def test_forced_post_still_pinned_to_reviewed_head(self) -> None:
-        drifted = _closed_pr(head={"sha": "feedface"})
-        self.assertEqual(_check(True, drifted, non_open=True), "PR head changed")
 
 
 if __name__ == "__main__":

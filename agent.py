@@ -1213,17 +1213,12 @@ def ticket_postable(ticket: dict) -> bool:
 
 
 def staleness_reason(ns: argparse.Namespace, kind: str, item: dict,
-                     decision: fairy.Decision,
-                     snapshot: dict | None) -> str | None:
-    """Why ``decision`` must not be posted onto ``item`` as it is now:
-    the item moved since the review, or is no longer open. The item's
-    ``snapshot`` (its refreshed items/ record) tells pushes that only
-    rebased the series, review requests, label changes and mentions,
-    which do not count as moving, nor do changes made only by those
-    whose request started the review."""
+                     decision: fairy.Decision) -> str | None:
+    """Why ``decision`` must not be posted onto ``item``: it is no
+    longer open."""
     if kind == "pr":
-        return fairy.check_pr_still_unchanged(ns, item, decision, snapshot)
-    return issue_fairy.check_issue_still_unchanged(ns, item, decision, snapshot)
+        return fairy.check_pr_still_unchanged(ns, item, decision)
+    return issue_fairy.check_issue_still_unchanged(ns, item, decision)
 
 
 # How the closing line of a posted verdict words a change its review
@@ -1252,33 +1247,37 @@ _UNSEEN_CHANGE_WORDS: dict[str, Callable[[dict], str]] = {
     **{kind: (lambda e, kind=kind: kind.replace("_", " "))
        for kind in FIELDLESS_KINDS.values()},
 }
-_UNSEEN_ARRIVAL_WORDS = {"push": "new commits", "comment": "comments",
-                         "review": "reviews", "review_comment": "review comments"}
+_UNSEEN_ARRIVAL_WORDS = {"comment": "comments", "review": "reviews",
+                         "review_comment": "review comments"}
+_UNSEEN_NOTE = "\n\nThis review did not see the changes made after it started"
 
 
-def _unseen_changes_note(ns: argparse.Namespace, ticket: dict,
+def _unseen_changes_note(ns: argparse.Namespace, ticket: dict, item: dict,
                          snapshot: dict | None, code_changed: bool) -> str:
     """The closing line telling a verdict's readers what changed on the
-    item after its review sampled it, "" when nothing did. Pushes are
-    named only when ``code_changed``."""
+    item after its review sampled it, "" when nothing did. New commits
+    are named when ``code_changed``; a move of ``item`` that neither
+    the ``snapshot`` (None when it could not be refreshed) nor
+    ``code_changed`` explains is told without naming anything."""
     sampled = iso_to_dt(ticket.get("expected_updated_at"))
-    if snapshot is None or sampled is None:
-        return ""
-    later = [entry for entry in snapshot["discussion"]
-             if discussion_time(entry) > sampled
-             and entry not in ticket.get("discussion", ())]
-    changes = list(dict.fromkeys(
+    arrived = [entry for entry in snapshot["discussion"]
+               if discussion_time(entry) > sampled] \
+        if snapshot is not None and sampled is not None else []
+    later = [entry for entry in arrived
+             if entry not in ticket.get("discussion", ())]
+    changes = ["new commits"] * code_changed + list(dict.fromkeys(
         _UNSEEN_ARRIVAL_WORDS[entry["kind"]] for entry in later
-        if entry["kind"] in _UNSEEN_ARRIVAL_WORDS
-        and (entry["kind"] != "push" or code_changed)))
+        if entry["kind"] in _UNSEEN_ARRIVAL_WORDS))
     changes += [_UNSEEN_CHANGE_WORDS[entry["kind"]](entry) for entry in later
                 if entry["kind"] in _UNSEEN_CHANGE_WORDS
                 and (not entry["kind"].startswith("label_")
                      or entry["label"] in ns.triage_labels)]
-    if snapshot["body"] != ticket.get("body"):
+    if snapshot is not None and snapshot["body"] != ticket.get("body"):
         changes.append("description edited")
-    return (f"\n\nThis review did not see the changes made after it "
-            f"started: {', '.join(changes)}" if changes else "")
+    if changes:
+        return f"{_UNSEEN_NOTE}: {', '.join(changes)}"
+    return _UNSEEN_NOTE * (not arrived and sampled is not None
+                           and item.get("updated_at") != ticket.get("expected_updated_at"))
 
 
 def post_decision(ns: argparse.Namespace, kind: str, item: dict,
@@ -1346,11 +1345,13 @@ def send_one(db: filedb.Db, ns: argparse.Namespace, kind: str,
         # moved since the review; popped so the archive stays clean
         forced = ticket.pop("force_post", None)
         reason = None if forced \
-            else staleness_reason(ns, kind, item, decision, snapshot)
+            else staleness_reason(ns, kind, item, decision)
         if reason is None:
-            code_changed = snapshot is not None \
-                and not fairy.series_kept(snapshot, decision.expected_head_sha,
-                                          decision.expected_patch_ids)
+            code_changed = kind == "pr" \
+                and fairy.get_pr_head_sha(item) != decision.expected_head_sha \
+                and not (snapshot is not None
+                         and fairy.series_kept(snapshot, decision.expected_head_sha,
+                                               decision.expected_patch_ids))
             if code_changed and not forced and decision.llm_classification \
                     in fairy.APPROVING_CLASSIFICATIONS:
                 decision = dataclasses_replace(
@@ -1358,7 +1359,7 @@ def send_one(db: filedb.Db, ns: argparse.Namespace, kind: str,
             if decision.action in fairy.ACTIONABLE_DECISIONS:
                 decision = dataclasses_replace(decision, llm_message=(
                     decision.llm_message
-                    + _unseen_changes_note(ns, ticket, snapshot, code_changed)))
+                    + _unseen_changes_note(ns, ticket, item, snapshot, code_changed)))
             try:
                 reason = post_decision(ns, kind, item, decision, cache=cache,
                                        counts=counts)

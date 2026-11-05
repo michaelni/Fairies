@@ -1126,31 +1126,17 @@ def check_pr_still_unchanged(
     args: argparse.Namespace,
     current: ApiObject,
     decision: Decision,
-    snapshot: dict | None,
 ) -> str | None:
     # ``--force-review`` with --force-review-non-open posts even to a
     # closed/merged PR (the forge still accepts comments there); the
     # heuristic open-state guard is for cron mode. Without the opt-in,
     # a PR that closed between prepare and post is left alone, matching
-    # the prepare-time gate. The updated_at/head staleness checks below
-    # stay active so a forced post is still pinned to the reviewed state.
+    # the prepare-time gate.
     forced_non_open = (
         decision.pr_number in args.force_review_prs and args.force_review_non_open
     )
     if current.get("state") != "open" and not forced_non_open:
         return "PR is no longer open"
-    head_moved = (decision.expected_head_sha is not None
-                  and get_pr_head_sha(current) != decision.expected_head_sha)
-    unaffected = review_unaffected_since(
-        snapshot, decision.expected_pr_updated_at, decision.expected_head_sha,
-        decision.expected_patch_ids, decision.expected_body) or changed_only_by(
-        decision.review_requesters, snapshot, decision.expected_pr_updated_at)
-    if head_moved and not unaffected:
-        return "PR head changed"
-    if (decision.expected_pr_updated_at is not None
-            and current.get("updated_at") != decision.expected_pr_updated_at
-            and not unaffected):
-        return "PR updated_at changed"
     return None
 
 

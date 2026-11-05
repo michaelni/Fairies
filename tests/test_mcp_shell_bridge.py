@@ -81,6 +81,7 @@ class BridgeProtocolTests(unittest.TestCase):
             ["x86_64", "arm64"],
             tool["inputSchema"]["properties"]["machine"]["enum"],
         )
+        self.assertEqual(500_000, tool["_meta"]["anthropic/maxResultSizeChars"])
 
     def test_tools_list_single_machine_has_no_machine_param(self) -> None:
         bridge = self._bridge(labels=("x86_64",))

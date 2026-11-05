@@ -99,6 +99,10 @@ class Bridge:
                 "name": schema["name"],
                 "description": schema["description"],
                 "inputSchema": schema["input_schema"],
+                # Claude Code moves a longer text result into a file the
+                # model has no tool to read; 500000 is the most it accepts
+                # (https://code.claude.com/docs/en/mcp#raise-the-limit-for-a-specific-tool).
+                "_meta": {"anthropic/maxResultSizeChars": 500_000},
             }]})
         elif method == "tools/call":
             self._handle_call(msg_id, msg.get("params") or {})

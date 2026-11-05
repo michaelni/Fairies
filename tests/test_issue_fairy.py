@@ -225,7 +225,7 @@ class SendGuardTests(unittest.TestCase):
         decision = fairy.Decision(
             1, "t", "a", "-", "reply", "r", None, "helpful_reply", "m")
         current = {"state": "open", "updated_at": "2026-07-09T14:00:00Z"}
-        self.assertIsNone(issue_fairy.check_issue_still_unchanged(
+        self.assertIsNone(issue_fairy.check_issue_still_open(
             make_args(), current, decision))
 
 

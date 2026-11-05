@@ -1210,13 +1210,13 @@ def ticket_postable(ticket: dict) -> bool:
         or bool((ticket.get("review") or {}).get("label_changes"))
 
 
-def staleness_reason(ns: argparse.Namespace, kind: str, item: dict,
+def closed_item_reason(ns: argparse.Namespace, kind: str, item: dict,
                      decision: fairy.Decision) -> str | None:
     """Why ``decision`` must not be posted onto ``item``: it is no
     longer open."""
     if kind == "pr":
-        return fairy.check_pr_still_unchanged(ns, item, decision)
-    return issue_fairy.check_issue_still_unchanged(ns, item, decision)
+        return fairy.check_pr_still_open(ns, item, decision)
+    return issue_fairy.check_issue_still_open(ns, item, decision)
 
 
 # How the closing line of a posted verdict words a change its review
@@ -1343,7 +1343,7 @@ def send_one(db: filedb.Db, ns: argparse.Namespace, kind: str,
         # moved since the review; popped so the archive stays clean
         forced = ticket.pop("force_post", None)
         reason = None if forced \
-            else staleness_reason(ns, kind, item, decision)
+            else closed_item_reason(ns, kind, item, decision)
         if reason is None:
             code_changed = kind == "pr" \
                 and fairy.get_pr_head_sha(item) != decision.expected_head_sha \

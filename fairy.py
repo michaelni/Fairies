@@ -1119,7 +1119,7 @@ def changed_only_by(logins: Sequence[str], snapshot: dict | None,
     return bool(later) and all(entry.get("author") in logins for entry in later)
 
 
-def check_pr_still_unchanged(
+def check_pr_still_open(
     args: argparse.Namespace,
     current: ApiObject,
     decision: Decision,

@@ -461,7 +461,7 @@ def issue_decision_from_review(prepared: PreparedIssue, review: LLMReview) -> De
         last_activity=prepared.last_activity)
 
 
-def check_issue_still_unchanged(
+def check_issue_still_open(
     args: argparse.Namespace, current: ApiObject, decision: Decision,
 ) -> str | None:
     if current.get("state") != "open" and decision.pr_number not in args.force_review_issues:

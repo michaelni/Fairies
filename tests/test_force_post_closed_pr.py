@@ -30,7 +30,7 @@
 ``--force-review`` + ``--force-review-non-open`` posts to a closed PR.
 
 Regression: a forced review reached the send step but the open-state
-guard in ``check_pr_still_unchanged`` blocked the post ("not posted
+guard in ``check_pr_still_open`` blocked the post ("not posted
 (PR is no longer open)"), so the expensive LLM pass was wasted
 (observed live on #23251). Reviewing a non-open PR is opt-in via
 ``--force-review-non-open``; with it, the post must go through even once
@@ -83,7 +83,7 @@ def _check(force: bool, current: dict, *, non_open: bool = False) -> str | None:
         force_review_prs={NUMBER} if force else set(),
         force_review_non_open=non_open,
     )
-    return fairy.check_pr_still_unchanged(args, current, _decision())
+    return fairy.check_pr_still_open(args, current, _decision())
 
 
 class SubmitSeamTests(unittest.TestCase):

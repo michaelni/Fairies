@@ -1,4 +1,4 @@
-# Thin image for a CLI coding-agent reviewer backend (codex, agy, grok).
+# Thin image for a CLI coding-agent reviewer backend (codex, agy, grok, claude).
 #
 # Runs one headless CLI per PR review inside an ephemeral container
 # (`podman run --rm`) on the backend's --<backend>-host, so the CLI never

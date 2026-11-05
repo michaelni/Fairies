@@ -2075,8 +2075,8 @@ def flex_fallback_extra_args(cmd_str: str) -> list[str]:
 
 def podman_host_cmd_args(args: argparse.Namespace) -> list[str]:
     """Extra --llm-review-cmd flags that route LLM shell work into
-    containers on the podman host(s), and the codex / agy / grok container
-    host when such a model is used. Empty unless --podman-host or one of
+    containers on the podman host(s), and the codex / agy / grok / claude
+    container host when such a model is used. Empty unless --podman-host or one of
     these hosts is set."""
     cmd: list[str] = []
     hosts = getattr(args, "podman_host", None)

@@ -378,7 +378,7 @@ class TicketRoutingTests(AgentCase):
                          "2026-07-24T10:00:00+00:00")
         self.db.push("reviewed", "pr", "2", {
             "unacknowledged_post_at": "2026-07-24T10:00:00+00:00",
-            "expected_updated_at": "stale"})
+            "expected_updated_at": "stale", "send_blocked": "PR is no longer open"})
         self.ns.auto_mode = True  # manual mode keeps a reviewed/ verdict as is
         self.prepare.side_effect = lambda ns, pr, **kw: gate_skip(pr)
         self.scan([make_pr(2)])
@@ -709,14 +709,14 @@ class ReuseTests(AgentCase):
         self.assertEqual(data["expected_head_sha"], "old")
         self.assertEqual(data["last_activity_iso"], NOW.isoformat())
 
-    def test_auto_mode_requeues_a_stale_reviewed_verdict(self) -> None:
+    def test_auto_mode_keeps_a_stale_reviewed_verdict_for_the_send(self) -> None:
         self.ns.auto_mode = True
         self.db.push("reviewed", "pr", "1", {
             "review": {"classification": "moderate_issues"},
             "expected_updated_at": "2026-07-01T00:00:00Z",  # PR changed since
             "expected_head_sha": "old"})
         self.scan([make_pr(1)])
-        self.assertEqual(self.db.find("pr", "1"), "queued")
+        self.assertEqual(self.db.find("pr", "1"), "reviewed")
 
     def test_vetted_auto_mode_keeps_a_stale_verdict_for_the_operator(self) -> None:
         self.ns.vetted_auto_mode = True
@@ -1267,8 +1267,8 @@ class ThreadFetchFailureTests(AgentCase):
 
 
 class RebaseReuseTests(RebasedSeriesCase):
-    """Auto mode, where a stale verdict is requeued rather than left
-    to the operator."""
+    """Auto mode, where the send pass posts a verdict before the scan
+    sees the item again."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -1281,12 +1281,12 @@ class RebaseReuseTests(RebasedSeriesCase):
         self.assertEqual(self.db.find("pr", "1"), "reviewed")
         self.prepare.assert_not_called()
 
-    def test_a_push_that_changed_a_patch_requeues(self) -> None:
+    def test_a_push_that_changed_a_patch_keeps_the_verdict(self) -> None:
         self.git_series_patch_ids.return_value = ["p2"]
         self.db.push("reviewed", "pr", "1",
                      verdict_ticket(1, expected_patch_ids=["p1"]))
         self.scan([self.pushed()])
-        self.assertEqual(self.db.find("pr", "1"), "queued")
+        self.assertEqual(self.db.find("pr", "1"), "reviewed")
 
 
 REVIEW_REQUEST = {"type": "review_request", "created_at": "2026-07-20T00:00:00Z",

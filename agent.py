@@ -613,13 +613,14 @@ def _scan_items(db, ns, kind, items, *, now, cache, self_login, forced_ns,
                 _fail_requested_evals(db, kind, evals.get(number, ()),
                                       f"prepare failed: {exc}")
                 continue
-        if prior == "reviewed" and not ns.auto_mode and number not in forced_ns:
-            # A reviewed/ verdict in manual mode is the operator's
-            # case, changed item or not: requeueing here replaced
-            # their verdict with whatever the fresh round produced
+        if prior == "reviewed" and number not in forced_ns \
+                and not (ns.auto_mode and (prior_data or {}).get("send_blocked")):
+            # A reviewed/ verdict awaiting its send or the operator is
+            # posted as it is, changed item or not: requeueing here
+            # replaced it with whatever the fresh round produced
             # (production: #23863 after a blocked y, #21117 before
-            # any y -- genuine data loss). A stale y is caught by
-            # the send guard; only auto mode re-reviews on change.
+            # any y -- genuine data loss). Auto mode re-reviews only a
+            # verdict the send refused.
             _refresh_activity(db, prior, kind, token, prepared)
             continue
         if isinstance(prepared, fairy.Decision):

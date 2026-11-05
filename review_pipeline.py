@@ -116,8 +116,8 @@ def make_reviewer(
 
     Options select a credential other than the deployment default, so
     one spec can name e.g. the same codex model on a different login:
-    ``codex-home=DIR`` / ``agy-home=DIR`` / ``grok-home=DIR`` override
-    --codex-home / --agy-home / --grok-home, ``api-key-env=VAR``
+    ``codex-home=DIR`` / ``agy-home=DIR`` / ``grok-home=DIR`` /
+    ``claude-home=DIR`` override the program's --<provider>-home, ``api-key-env=VAR``
     (anthropic/zai/openrouter/gemini) overrides the provider's key
     variable. A reviewer built with an option carries a ``+`` name suffix
     so logs tell the credentials apart.
@@ -130,14 +130,16 @@ def make_reviewer(
     on Google's Gemini API (``GEMINI_API_KEY``). ``codex:<m>`` ->
     CodexReviewer driving the pinned codex CLI, ``agy:<m>`` ->
     AgyReviewer driving the pinned Antigravity CLI, ``grok:<m>`` ->
-    GrokReviewer driving the pinned Grok Build CLI. The Anthropic and
+    GrokReviewer driving the pinned Grok Build CLI, ``claude:<m>`` ->
+    ClaudeReviewer driving the pinned Claude Code CLI. The Anthropic and
     Gemini modules are imported only when actually requested.
 
     ``@effort`` sets that reviewer's effort: an OpenAI reasoning effort,
     an Anthropic/GLM thinking effort (``ANTHROPIC_EFFORTS``), a Gemini
     thinking level (``GEMINI_EFFORTS``), a codex
     ``model_reasoning_effort`` (``CODEX_EFFORTS``), an agy ``--effort``
-    (``AGY_EFFORTS``) or a grok ``--effort`` (``GROK_EFFORTS``). When the
+    (``AGY_EFFORTS``), a grok ``--effort`` (``GROK_EFFORTS``) or a claude
+    ``--effort`` (``CLAUDE_EFFORTS``). When the
     spec has no ``@effort``, ``default_effort`` applies (``None`` keeps
     the provider default). This is the only way to set effort -- there is
     no shared main-pass effort flag; efforts live on the model specs.
@@ -159,7 +161,7 @@ def make_reviewer(
     provider, sep, model = spec_body.partition(":")
     if not sep:
         raise SystemExit(
-            f"--model {spec!r}: missing provider prefix (use openai:/anthropic:/zai:/openrouter:/gemini:/codex:/agy:/grok:)"
+            f"--model {spec!r}: missing provider prefix (use openai:/anthropic:/zai:/openrouter:/gemini:/codex:/agy:/grok:/claude:)"
         )
     if not model:
         raise SystemExit(f"--model {spec!r}: missing model name after {provider!r}:")
@@ -240,7 +242,7 @@ def make_reviewer(
             )
         except ValueError as exc:  # invalid @effort suffix
             raise SystemExit(f"--model {spec!r}: {exc}")
-    raise SystemExit(f"--model {spec!r}: unknown provider {provider!r} (use openai/anthropic/zai/openrouter/gemini/codex/agy/grok)")
+    raise SystemExit(f"--model {spec!r}: unknown provider {provider!r} (use openai/anthropic/zai/openrouter/gemini/codex/agy/grok/claude)")
 
 
 def run_triage(triager: Reviewer, ctx: ReviewContext) -> dict[str, object] | None:

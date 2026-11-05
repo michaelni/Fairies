@@ -37,6 +37,7 @@ are attributes of its reviewer class, which the table's readers use.
 from __future__ import annotations
 
 from agy_reviewer import AgyReviewer
+from claude_reviewer import ClaudeReviewer
 from cli_reviewer import CliReviewer
 from codex_reviewer import CodexReviewer
 from grok_reviewer import GrokReviewer
@@ -47,5 +48,5 @@ __all__ = ["CLI_BACKENDS"]
 # --<provider>-host, with --<provider>-image/-bin/-home/-timeout-seconds.
 CLI_BACKENDS: dict[str, type[CliReviewer]] = {
     reviewer.backend: reviewer
-    for reviewer in (CodexReviewer, AgyReviewer, GrokReviewer)
+    for reviewer in (CodexReviewer, AgyReviewer, GrokReviewer, ClaudeReviewer)
 }

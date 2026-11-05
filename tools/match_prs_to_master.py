@@ -30,9 +30,26 @@
 
 Match commits in a base branch (origin/master) to forge PR head refs.
 
-Each PR commit is scored against candidate master commits by content, see
-pr_landing; every master commit reaching the same score is listed, so a patch
-that landed more than once is shown in full.
+Each PR commit is scored against candidate master commits by four tests:
+
+  P  equal git patch-id (the diff hash, stable across a rebase)   2 points
+  S  equal subject (first line)                                   1 point
+  A  equal author date (preserved by a rebase/cherry-pick)        1 point
+  C  master commit date no earlier than the PR commit's           2 points
+     (within a day, to absorb timezone slop)
+
+Match tiers, strongest first, are an exact SHA (the commit itself is on master)
+then total score 6, 5 and 4. The four tests are shown as a signature, e.g.
+"PSAC" (all four), "P.AC" (subject differs) or "SHA" for an exact SHA; a "."
+marks a failed test, so a mistakenly opened PR stands out as, say, "PSA." (its
+patch is on master but predates it).
+
+A master commit matches only one PR commit: once a stronger tier claims it, it
+is no longer offered to weaker ones, so a superseded copy of a merged patch is
+left unmatched rather than mis-paired. When a master commit is claimed by
+several PR commits within a tier none can be singled out and those matches are
+flagged uncertain with "?". Every master commit reaching the same score is
+listed, so a patch that landed more than once is shown in full.
 
 A PR's status is decided by its tip, the patch that lands last:
   merged - the tip was found on master

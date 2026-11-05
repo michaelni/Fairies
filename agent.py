@@ -1191,12 +1191,9 @@ def ticket_decision(kind: str, number, ticket: dict) -> fairy.Decision | None:
             last_activity=iso_to_dt(ticket.get("last_activity_iso")))
     return dataclasses_replace(
         decision,
-        expected_pr_updated_at=ticket.get("expected_updated_at"),
         expected_head_sha=ticket.get("expected_head_sha"),
         expected_patch_ids=(None if ticket.get("expected_patch_ids") is None
-                            else tuple(ticket["expected_patch_ids"])),
-        expected_body=ticket.get("body"),
-        review_requesters=tuple(ticket.get("review_requesters") or ()))
+                            else tuple(ticket["expected_patch_ids"])))
 
 
 def postable(decision: fairy.Decision | None) -> bool:

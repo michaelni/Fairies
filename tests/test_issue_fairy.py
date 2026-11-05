@@ -223,8 +223,7 @@ def prepare(args: argparse.Namespace, issue: dict[str, object], *,
 class SendGuardTests(unittest.TestCase):
     def test_a_moved_issue_does_not_block_the_send(self) -> None:
         decision = fairy.Decision(
-            1, "t", "a", "-", "reply", "r", None, "helpful_reply", "m",
-            expected_pr_updated_at="2026-07-09T13:00:00Z")
+            1, "t", "a", "-", "reply", "r", None, "helpful_reply", "m")
         current = {"state": "open", "updated_at": "2026-07-09T14:00:00Z"}
         self.assertIsNone(issue_fairy.check_issue_still_unchanged(
             make_args(), current, decision))

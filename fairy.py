@@ -270,10 +270,8 @@ class Decision:
     last_activity: datetime | None
     llm_classification: str = "-"
     llm_message: str = ""
-    expected_pr_updated_at: str | None = None
     expected_head_sha: str | None = None
     expected_patch_ids: tuple[str, ...] | None = None
-    expected_body: str | None = None
     retry_at: datetime | None = None
     # Names of commit-status contexts whose latest state needs a
     # human to act in the Forgejo UI. Both fields are propagated to
@@ -304,7 +302,6 @@ class Decision:
     # For merge_ready: when fairy's approval review was submitted, so
     # the operator surface can show how long the merge has waited.
     approved_at: datetime | None = None
-    review_requesters: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

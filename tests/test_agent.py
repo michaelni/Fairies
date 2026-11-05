@@ -1439,7 +1439,6 @@ class SendTests(SendCase):
         decision = submit.call_args.args[1]
         self.assertEqual(decision.action, "comment")
         # the ticket's guard rides on the rebuilt decision
-        self.assertEqual(decision.expected_pr_updated_at, "2026-07-19T10:00:00Z")
         self.assertEqual(decision.expected_head_sha, "h1")
         self.assertIsNone(decision.expected_patch_ids)
         self.assertTrue(self.db.get("posted", "pr", "1")["posted_at"])

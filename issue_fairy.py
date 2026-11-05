@@ -43,7 +43,7 @@ and prompt/schema definitions (llm_prompt.py / llm_review_api.py).
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass, field, replace as dataclasses_replace
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode
@@ -455,13 +455,10 @@ def issue_decision_from_review(prepared: PreparedIssue, review: LLMReview) -> De
         llm_skip_reason(review.message) if review.classification == "skip"
         else f"{prepared.base_reason}; LLM: {review.classification}"
     )
-    return dataclasses_replace(
-        issue_review_decision(
-            review, number=prepared.number, title=prepared.title,
-            author=prepared.author, reason=reason,
-            last_activity=prepared.last_activity),
-        expected_pr_updated_at=prepared.issue.get("updated_at"),
-    )
+    return issue_review_decision(
+        review, number=prepared.number, title=prepared.title,
+        author=prepared.author, reason=reason,
+        last_activity=prepared.last_activity)
 
 
 def check_issue_still_unchanged(

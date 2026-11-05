@@ -523,6 +523,8 @@ def _scan_items(db, ns, kind, items, *, now, cache, self_login, forced_ns,
         if prior == "queued" and prior_data:
             carried.update(skip_backoff_h=prior_data["skip_backoff_h"],
                            error_backoff_h=prior_data["error_backoff_h"])
+        if prior == "skipped" and prior_data and prior_data.get("reviewed_again"):
+            carried["reviewed_again"] = True
         if prior == "reviewed" and number not in forced_ns and prior_data:
             # Any guard-matching verdict stands -- including skips that
             # carry label changes: they sit in reviewed/ awaiting the
@@ -1344,12 +1346,20 @@ def send_one(db: filedb.Db, ns: argparse.Namespace, kind: str,
         forced = ticket.pop("force_post", None)
         reason = None if forced \
             else closed_item_reason(ns, kind, item, decision)
+        review_again = False
         if reason is None:
             code_changed = kind == "pr" \
                 and fairy.get_pr_head_sha(item) != decision.expected_head_sha \
                 and not (snapshot is not None
                          and fairy.series_kept(snapshot, decision.expected_head_sha,
                                                decision.expected_patch_ids))
+            review_again = code_changed and ticket.get("agent_promoted") \
+                and not ticket.get("reviewed_again") \
+                and ticket.get("author") not in (ticket.get("review_requesters") or ())
+            if review_again:
+                reason = "new commits since the review; reviewing once more"
+                ticket["reviewed_again"] = True
+        if reason is None:
             if code_changed and not forced and decision.llm_classification \
                     in fairy.APPROVING_CLASSIFICATIONS:
                 decision = dataclasses_replace(
@@ -1374,7 +1384,7 @@ def send_one(db: filedb.Db, ns: argparse.Namespace, kind: str,
             logger.info("%s #%s posted: %s", kind, number,
                         fairy.manual_action_description(decision, kind))
             return "posted"
-        if ticket.pop("agent_promoted", None) and ns.auto_mode:
+        if ticket.pop("agent_promoted", None) and (ns.auto_mode or review_again):
             # Auto mode must not stall on a stale verdict: without
             # llm_at the skipped/ ticket is re-gated (and, the item
             # having changed, freshly re-reviewed) on the next scan.

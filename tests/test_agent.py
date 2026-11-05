@@ -1221,27 +1221,57 @@ class ForcePushDuringReviewTests(RebasedSeriesCase):
                "0d811b1edd2ed200626df9cacb3cd4cb309c15d6",
                "a2996c857e8e9804e9a5dd74623123d0450b5576"]
 
-    def test_the_vetted_approval_is_posted_as_a_comment_naming_the_push(self) -> None:
+    def setUp(self) -> None:
+        super().setUp()
         self.ns.vetted_auto_mode = True
         self.git_series_patch_ids.return_value = self.NEW_IDS
         self.thread.return_value = ([], [], [], [
             {"type": "pull_push", "created_at": "2026-11-04T06:12:22Z",
              "user": {"login": "dev"}, "body": "", "is_force_push": True,
              "commit_ids": [self.OLD_HEAD, self.NEW_HEAD]}], {})
-        self.db.push("reviewed", "pr", "1", verdict_ticket(
+
+    def vetted_approval(self, **fields) -> dict:
+        return verdict_ticket(
             1, "minor_issues_approve", expected_head_sha=self.OLD_HEAD,
             expected_patch_ids=self.OLD_IDS,
             expected_updated_at="2026-11-03T22:48:58Z",
-            vetting={"hold_for_human_inspection": False, "reason": "clean"}))
+            vetting={"hold_for_human_inspection": False, "reason": "clean"},
+            **fields)
+
+    def send_pushed(self) -> mock.Mock:
         with mock.patch.object(fairy, "submit_decision_action",
                                return_value=None) as submit:
             self.send(pr_ns=self.ns, changed={"head": {"sha": self.NEW_HEAD},
                                               "updated_at": "2026-11-04T06:12:22Z"})
-        decision = submit.call_args.args[1]
+        return submit
+
+    def test_the_vetted_approval_is_reviewed_once_more(self) -> None:
+        self.db.push("reviewed", "pr", "1", self.vetted_approval())
+        self.send_pushed().assert_not_called()
+        skipped = self.db.get("skipped", "pr", "1")
+        self.assertTrue(skipped["reviewed_again"])
+        self.assertNotIn("llm_at", skipped)
+        self.assertNotIn("agent_promoted", skipped)
+        self.scan([dict(make_pr(1), head={"sha": self.NEW_HEAD})])
+        self.assertTrue(self.db.get("queued", "pr", "1")["reviewed_again"])
+
+    def test_the_second_approval_is_posted_as_a_comment_naming_the_push(self) -> None:
+        self.db.push("reviewed", "pr", "1", self.vetted_approval(reviewed_again=True))
+        decision = self.send_pushed().call_args.args[1]
         self.assertEqual((decision.action, decision.llm_message),
                          ("comment", NOTE + ": new commits"))
         self.assertEqual(self.db.get("posted", "pr", "1")["review"]["classification"],
                          "reply_no_verdict")
+
+    def test_a_review_the_author_asked_for_is_posted_over_their_push(self) -> None:
+        self.db.push("reviewed", "pr", "1", self.vetted_approval(review_requesters=["a"]))
+        self.assertEqual(self.send_pushed().call_args.args[1].llm_message,
+                         NOTE + ": new commits")
+
+    def test_the_operators_y_does_not_review_again(self) -> None:
+        self.db.push("outgoing", "pr", "1", self.vetted_approval())
+        self.assertEqual(self.send_pushed().call_args.args[1].llm_message,
+                         NOTE + ": new commits")
 
 
 class MovedItemTests(AgentCase):

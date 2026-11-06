@@ -1949,8 +1949,9 @@ class UILoop:
                 (b for b in _ticket_branches(ticket)
                  if b.get("branch") == branch and b.get("sha") == sha),
                 record)
-        rooted = base is None and not branch_persist.bundle_prerequisites(
-            base64.b64decode(str(record.get("bundle") or "")))
+        bundle = base64.b64decode(str(record.get("bundle") or ""))
+        rooted = base is None and bool(bundle) \
+            and not branch_persist.bundle_prerequisites(bundle)
         patch_repo = self.patch_repos.get(item.repo)
         old_tip = git_util.git_resolve_first(
             patch_repo,

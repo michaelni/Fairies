@@ -1510,6 +1510,12 @@ class BranchMarkerTests(DbCase):
         self.assertIn("no diff base recorded", text)
         patches.assert_not_called()
 
+    def test_a_branch_without_a_bundle_stays_baseless(self) -> None:
+        patches = mock.Mock()
+        text = self._baseless_detail(b"", patches)
+        self.assertIn("no diff base recorded", text)
+        patches.assert_not_called()
+
 
 class HelpTests(DbCase):
     """? renders README-TUI.md full-screen until any non-scroll key."""

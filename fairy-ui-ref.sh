@@ -160,16 +160,34 @@ case "$MODEL" in codex:*)
     done
     ;;
 esac
+
+# A daemon that exits -- killed by earlyoom, say -- is started again
+# after a pause; the EXIT trap below ends the supervisor, which takes
+# its daemon down with it.
+supervise() {  # console-file command...
+    local console=$1 daemon=
+    shift
+    (
+        trap 'kill $daemon 2>/dev/null; exit' TERM
+        while :; do
+            "$@" & daemon=$!
+            wait $daemon && status=0 || status=$?
+            echo "$(date '+%F %T') $1 exited with status $status; restarting in 10s"
+            sleep 10 & wait $! || :
+        done
+    ) >"$console" 2>&1 &
+}
+
 # console output goes to .console files: a backgrounded process's
 # stderr handlers would otherwise scribble over the blessed screen
-./agent.py  --db-root "$FFMPEG_DB" --loop 3000 >"logs/agent-ffmpeg.console" 2>&1 &
-./worker.py --db-root "$FFMPEG_DB" --loop 3000 >"logs/worker-ffmpeg.console" 2>&1 &
-./agent.py  --db-root "$WEB_DB" --loop 3000 >"logs/agent-web.console" 2>&1 &
-./worker.py --db-root "$WEB_DB" --loop 3000 >"logs/worker-web.console" 2>&1 &
-./agent.py  --db-root "$FATE_DB" --loop 3000 >"logs/agent-fateserver.console" 2>&1 &
-./worker.py --db-root "$FATE_DB" --loop 3000 >"logs/worker-fateserver.console" 2>&1 &
-./agent.py  --db-root "$FAIRIES_DB" --loop 3000 >"logs/agent-fairies.console" 2>&1 &
-./worker.py --db-root "$FAIRIES_DB" --loop 3000 >"logs/worker-fairies.console" 2>&1 &
+supervise logs/agent-ffmpeg.console ./agent.py  --db-root "$FFMPEG_DB" --loop 3000
+supervise logs/worker-ffmpeg.console ./worker.py --db-root "$FFMPEG_DB" --loop 3000
+supervise logs/agent-web.console ./agent.py  --db-root "$WEB_DB" --loop 3000
+supervise logs/worker-web.console ./worker.py --db-root "$WEB_DB" --loop 3000
+supervise logs/agent-fateserver.console ./agent.py  --db-root "$FATE_DB" --loop 3000
+supervise logs/worker-fateserver.console ./worker.py --db-root "$FATE_DB" --loop 3000
+supervise logs/agent-fairies.console ./agent.py  --db-root "$FAIRIES_DB" --loop 3000
+supervise logs/worker-fairies.console ./worker.py --db-root "$FAIRIES_DB" --loop 3000
 trap 'kill $(jobs -p) 2>/dev/null' EXIT
 
 ./fairy_tui.py --log-file fairy_tui.log \

@@ -67,7 +67,8 @@ import issue_fairy
 import llm_output_hacks
 import workset
 from common import (OVERRIDE_EPILOG, add_file_log, add_grouped_help,
-                    config_option_groups, grouped_help, options_argv,
+                    config_option_groups, grouped_help, name_process,
+                    options_argv,
                     parse_scoped_overrides, setup_logging,
                     WATCH_FALLBACK_POLL_S, watch_paths)
 
@@ -303,6 +304,7 @@ def _help() -> str:
 
 
 def main() -> int:
+    name_process("fairy-worker")
     args, pr_over, issue_over, sections = parse_scoped_overrides(
         sys.argv[1:], make_parser(),
         fairy.make_parser(agent=False), fairy.make_parser(),

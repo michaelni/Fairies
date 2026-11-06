@@ -43,6 +43,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from typing import TypeAlias, TypeVar
 
 from dotenv import dotenv_values
@@ -794,6 +795,16 @@ def watch_paths(paths: list[Path], callback,
             return None
     observer.start()
     return observer
+
+
+def name_process(name: str) -> None:
+    """Rename the running process to ``name`` (at most 15 bytes) where
+    ps, pgrep and OOM killers look: Linux's /proc/self/comm. Other
+    platforms have no equivalent and keep the interpreter's name."""
+    if sys.platform != "linux":
+        return
+    with suppress(OSError):
+        Path("/proc/self/comm").write_text(name, encoding="ascii")
 
 
 def add_file_log(path: Path, logger: logging.Logger,

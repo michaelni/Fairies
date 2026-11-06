@@ -93,7 +93,7 @@ import workset
 from forge_item import FIELDLESS_KINDS, author_login, build_llm_discussion, discussion_time, item_standing, labels
 from common import (OVERRIDE_EPILOG, add_file_log, add_grouped_help, attachment_urls,
                     config_option_groups, grouped_help,
-                    iso_to_dt, options_argv, parse_scoped_overrides,
+                    iso_to_dt, name_process, options_argv, parse_scoped_overrides,
                     side_actions, setup_logging, split_side_actions,
                     WATCH_FALLBACK_POLL_S, watch_paths)
 
@@ -1697,6 +1697,7 @@ def _help() -> str:
 
 
 def main() -> int:
+    name_process("fairy-agent")
     args, pr_over, issue_over, sections = parse_scoped_overrides(
         sys.argv[1:], make_parser(),
         fairy.make_parser(), fairy.make_parser(),

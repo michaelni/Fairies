@@ -335,15 +335,17 @@ def _put_snapshot(db: filedb.Db, ns: argparse.Namespace, kind: str,
 def _refresh_activity(db: filedb.Db, state: str, kind: str,
                       token: filedb.TicketId,
                       prepared: fairy.Decision | fairy.PreparedPR
-                      | issue_fairy.PreparedIssue) -> None:
+                      | issue_fairy.PreparedIssue, item: dict) -> None:
     """Bring a standing ticket's activity stamp -- the age the TUI
-    shows -- up to date with the item, leaving everything else the
-    ticket says as it is."""
-    if prepared.last_activity is None:
-        return
-    stamp = prepared.last_activity.isoformat()
-    db.try_move(state, state, kind, token,
-                mutate=lambda d: d.update(last_activity_iso=stamp))
+    shows -- and the gate's verdict on the item up to date, leaving
+    everything else the ticket says as it is. ``gate_reason`` is why the
+    gate skipped the item, None when it passed; ``gate_updated_at`` the
+    item's updated_at it judged."""
+    fresh = {"gate_reason": prepared.reason if isinstance(prepared, fairy.Decision) else None,
+             "gate_updated_at": item.get("updated_at")}
+    if prepared.last_activity is not None:
+        fresh["last_activity_iso"] = prepared.last_activity.isoformat()
+    db.try_move(state, state, kind, token, mutate=lambda d: d.update(fresh))
 
 
 def _route(db: filedb.Db, kind: str, number: filedb.TicketId, state: str,
@@ -623,7 +625,7 @@ def _scan_items(db, ns, kind, items, *, now, cache, self_login, forced_ns,
             # (production: #23863 after a blocked y, #21117 before
             # any y -- genuine data loss). Auto mode re-reviews only a
             # verdict the send refused.
-            _refresh_activity(db, prior, kind, token, prepared)
+            _refresh_activity(db, prior, kind, token, prepared, item)
             continue
         if isinstance(prepared, fairy.Decision):
             state = gate_state(prepared)
@@ -632,14 +634,14 @@ def _scan_items(db, ns, kind, items, *, now, cache, self_login, forced_ns,
             if state == "skipped" and prior in ("posted", "cancelled", "error",
                                                 "skipped"):
                 if prior != "skipped" or (prior_data or {}).get("llm_at"):
-                    _refresh_activity(db, prior, kind, token, prepared)
+                    _refresh_activity(db, prior, kind, token, prepared, item)
                     continue
             # A verdict the agent posted on its own outranks the
             # attention rows until the operator's y or s: rerouted to
             # merge-ready/ it would vanish among them before anyone
             # read it.
             if prior == "posted" and agent_post_at:
-                _refresh_activity(db, prior, kind, token, prepared)
+                _refresh_activity(db, prior, kind, token, prepared, item)
                 continue
             sampled_at = now.isoformat()
             if prior_data and prior_data.get("expected_updated_at") == item.get("updated_at"):
@@ -648,7 +650,7 @@ def _scan_items(db, ns, kind, items, *, now, cache, self_login, forced_ns,
             if state == "error":
                 if prior in ("posted", "cancelled", "reviewed", "queued"):
                     # never clobber archive, a standing verdict or a queued payload
-                    _refresh_activity(db, prior, kind, token, prepared)
+                    _refresh_activity(db, prior, kind, token, prepared, item)
                     continue
                 ticket["error"] = prepared.reason
                 ticket["error_backoff_h"] = error_backoff_h

@@ -401,6 +401,19 @@ class TicketRoutingTests(AgentCase):
         self.assertEqual(self.db.get("posted", "pr", "1")["last_activity_iso"],
                          "2026-08-20T13:44:49+00:00")
 
+    def test_the_refresh_records_the_gates_verdict_on_the_archived_ticket(self) -> None:
+        self.db.push("posted", "pr", "1", {"llm_at": "t"})
+        self.prepare.side_effect = lambda ns, pr, **kw: gate_skip(
+            pr, "activity is newer than threshold")
+        self.scan([make_pr(1)])
+        ticket = self.db.get("posted", "pr", "1")
+        self.assertEqual(ticket["gate_reason"], "activity is newer than threshold")
+        self.assertEqual(ticket["gate_updated_at"], "2026-07-19T10:00:00Z")
+        self.db.push("reviewed", "pr", "2", {"llm_at": "t", "gate_reason": "old"})
+        self.prepare.side_effect = lambda ns, pr, **kw: prepared_for(pr)
+        self.scan([make_pr(2)])
+        self.assertIsNone(self.db.get("reviewed", "pr", "2")["gate_reason"])
+
     def test_gate_skip_refreshes_an_error_tickets_activity_stamp(self) -> None:
         self.db.push("error", "pr", "1", {"error": "boom", "last_activity_iso": "old"})
         self.age("error", "pr", "1", hours=48)

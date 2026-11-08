@@ -133,6 +133,16 @@ class TokenTests(DbCase):
                          self.db.evaluations("pr", "12346s1"))
         self.assertEqual([], self.db.evaluations("pr", "12347"))
 
+    def test_request_sample_takes_the_next_free_slot(self) -> None:
+        self.db.push("reviewed", "pr", "12345", {})
+        self.db.push("skipped", "pr", "12345s2", {})
+        self.assertEqual("12345s3", self.db.request_sample("pr", "12345"))
+        self.assertEqual("12345s4", self.db.request_sample("pr", "12345s2"))
+        self.assertEqual("rerun", self.db.get("requests", "pr", "12345s4")["action"])
+        for slot in range(5, 10):
+            self.db.push("queued", "pr", f"12345s{slot}", {})
+        self.assertIsNone(self.db.request_sample("pr", "12345"))
+
     def test_forge_number_and_is_base(self) -> None:
         self.assertEqual(filedb.forge_number("12345s1r2"), 12345)
         self.assertEqual(filedb.forge_number("12345"), 12345)

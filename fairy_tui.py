@@ -763,28 +763,13 @@ class Model:
             db = self.db(item)
             label = f"{_KIND_DISP[item.kind]} {item.repo}#{item.number}"
             if action == "sample":
-                # R: one MORE evaluation next to whatever exists -- the
-                # next free sample slot, never clobbering base or earlier
-                # samples the way a repeated <n>r would
-                base = filedb.forge_number(item.number)
-                used = {0}
-                for r, k, num in set(self.items) | self.requested:
-                    if r == item.repo and k == item.kind \
-                            and filedb.forge_number(num) == base:
-                        used.add(filedb.sample_index(num))
-                for k2, num in db.list_state("requests"):
-                    # rapid presses: the model lags a poll behind the
-                    # request files, and two R must not share a slot
-                    if k2 == item.kind and filedb.forge_number(num) == base:
-                        used.add(filedb.sample_index(num))
-                nxt = max(used) + 1
-                if nxt > 9:
+                token = db.request_sample(item.kind, item.number)
+                if token is None:
                     logger.error("%s already has 9 evaluations", label)
                     return
-                db.request(item.kind, f"{base}s{nxt}", {"action": "rerun"})
                 self.seen_live.add(key)
                 logger.info("requested one more evaluation of %s (slot s%d)",
-                            label, nxt)
+                            label, filedb.sample_index(token))
             elif action == "rerun":
                 if count >= 10:
                     # fat-finger guard: a stray count must not spawn a

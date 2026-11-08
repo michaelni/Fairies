@@ -409,6 +409,17 @@ class Db:
         operator (the write itself is atomic)."""
         return self._write_state("requests", kind, number, data)
 
+    def request_sample(self, kind: str, number: TicketId) -> TicketId | None:
+        """Request one more evaluation of ``number``'s forge item in its
+        next free sample slot: the new token, or None when s1 to s9 are
+        all taken."""
+        slot = max(map(sample_index, self.evaluations(kind, number)), default=0) + 1
+        if slot > 9:
+            return None
+        token = f"{forge_number(number)}s{slot}"
+        self.request(kind, token, {"action": "rerun"})
+        return token
+
     def list_state(self, state: str) -> list[tuple[str, TicketId]]:
         """Every ticket in ``state`` as (kind, token), ordered by kind
         then forge number."""

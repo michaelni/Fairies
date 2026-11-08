@@ -455,13 +455,13 @@ class MainPassPromptWiringTests(unittest.TestCase):
 class UnattendedPostingBlockTests(unittest.TestCase):
     def test_limits_on_pull_requests_pushes_and_bundle_bytes(self) -> None:
         push = {"repo": "example", "branch": "b", "mode": "ff"}
-        big = base64.b64encode(b"x" * (256 * 1024 + 1)).decode()
+        big = base64.b64encode(b"x" * (512 * 1024 + 1)).decode()
         for branches, blocked in (
                 ([], None),
                 ([dict(push, pr={"title": "t"})] * 1 + [push] * 2 + [dict(push, mode="delete")] * 5, None),
                 ([dict(push, pr={"title": "t"})] * 2, "2 pull requests"),
                 ([push] * 4, "4 pushed branches"),
-                ([dict(push, bundle=big)], f"{256 * 1024 + 1} bytes of git bundles")):
+                ([dict(push, bundle=big)], f"{512 * 1024 + 1} bytes of git bundles")):
             with self.subTest(branches=branches):
                 reason = wrapper.unattended_posting_block(
                     Review("approve", branches=tuple(branches)), "pr")

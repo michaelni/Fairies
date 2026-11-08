@@ -114,7 +114,7 @@ advertising; authorship and licensing of the branches' commits in order) and
 records `hold_for_human_inspection` plus its reason on the ticket; a
 triage helpful reply is vetted the same way. A verdict that closes the
 pull request (its `close` flag), would open more than one pull request, push more than
-three branches or carry more than 256 KiB of git bundles is held
+three branches or carry more than 512 KiB of git bundles is held
 without asking the vetter. Every backend (OpenAI, Anthropic, z.ai GLM)
 implements the same small `Reviewer` interface (`llm_review_api.py`):
 `review(ctx) -> Review`. The stages are plain Python in `review_pr`, so

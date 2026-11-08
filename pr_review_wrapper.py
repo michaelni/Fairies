@@ -1271,7 +1271,7 @@ def unattended_posting_block(review: Review, task: str) -> str | None:
             (sum(1 for record in branches if record.get("pr")), 1, "pull requests"),
             (sum(1 for record in branches if record.get("mode") != "delete"), 3, "pushed branches"),
             (sum(len(base64.b64decode(record.get("bundle") or "")) for record in branches),
-             256 * 1024, "bytes of git bundles")):
+             512 * 1024, "bytes of git bundles")):
         if count > limit:
             return f"the verdict has {count} {what}; more than {limit} needs an operator's approval"
     return None

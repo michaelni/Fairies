@@ -413,7 +413,7 @@ class Db:
         """Request one more evaluation of ``number``'s forge item in its
         next free sample slot: the new token, or None when s1 to s9 are
         all taken."""
-        slot = max(map(sample_index, self.evaluations(kind, number)), default=0) + 1
+        slot = max((sample_index(token) for _, token in self.evaluations(kind, number)), default=0) + 1
         if slot > 9:
             return None
         token = f"{forge_number(number)}s{slot}"

@@ -960,6 +960,8 @@ Pick exactly one value for ``route``:
   * If a review seems expected from someone since over a week but
     no one else did a review.
   * A direct question is asked to us about review.
+  * The pull request is ours (its metadata has a ``fairy_branch``) and
+    has review comments or merge conflicts we have not addressed.
   Leave ``message`` empty for engage; the full reviewer pass will
   produce the actual review comment.
   If ``merge_conflicts`` shows the PR conflicts with its target branch

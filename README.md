@@ -458,6 +458,14 @@ forge for each PR's real open/closed/merged state (slower).
         --since '6 months ago' \
         --verbose
 
+`tools/watch_pr_review.py` keeps a Claude Code session working on a PR: it
+hands the session fairy's reviews with moderate or major issues, tells it about
+new comments, and cleans up after the merge. `ls ~/.fairy/watchers` lists the
+running watchers. Tell the session:
+
+    Run <forgejo_fairy>/tools/watch_pr_review.py --pr 12345 from your
+    worktree and follow what it tells you.
+
 ## Supported forges
 
 * Forgejo

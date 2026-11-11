@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""
+/*
+ * Copyright (C) 2026 Michael Niedermayer
+ *
+ * This file is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ *
+ * This file is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * Additional permission:
+ *
+ * Michael Niedermayer is permitted to relicense this file, in whole or
+ * in part, under any version of the GNU General Public License, the GNU
+ * Affero General Public License, or the GNU Lesser General Public License
+ * published by the Free Software Foundation.
+ *
+ * This additional permission is personal to Michael Niedermayer.  It is
+ * not transferable and does not grant any other person permission to
+ * relicense this file under a different license.
+ *
+ * This additional permission may be removed from modified copies of this
+ * file.  Removal of this additional permission does not affect the
+ * licensing of the file under the GNU General Public License version 2.
+ */
+
+Report on the PR watchers and their sessions, a section each, one
+aligned line per item, each with the session's activity as ``claude
+agents`` reports it (busy, idle, done, stopped, ...) so a branch still
+being worked on is not pushed.
+
+Every watched open PR is listed with its status: the revision range to
+push, for git range-diff, when the local tip is neither the PR's head
+as fairy last saw it nor a remote-tracking ref of the PR's head branch;
+that it is pushed but fairy has not seen it; or fairy's review of the
+head, as FIX when it found moderate or major issues and ok otherwise.
+The branch is given as the refspec to push when the PR's head branch is
+named differently. On a terminal the lines are colored by status.
+
+The other sections list the sessions tagged watcher without a running
+watcher, with what the watcher logs say became of it; the sessions a
+running watcher is attached to that are not tagged watcher; and the
+sessions whose watched PRs are all merged while the session is pinned
+or not tagged merged. A tag is a word in the parentheses of the session
+name, as in "fix foo (watcher)" or "fix foo (PR merged)":
+
+    Watched PRs
+      #1234  busy  push 0f9e8d7c6b5a...1a2b3c4d5e6f  fix-foo:ff-fix-foo  /home/me/project/fix-foo
+      #1235  idle  FIX moderate_issues               fix-bar             /home/me/project/fix-bar
+      #1238  idle  ok minor_issues_approve           fix-quux            /home/me/project/fix-quux
+      #1236  idle  pushed, not yet seen by fairy     fix-baz             /home/me/project/fix-baz
+      #1237  idle  no review of this head            fix-qux             /home/me/project/fix-qux
+
+    Sessions tagged watcher without a running watcher
+      1a2b3c4d  done  #1234 merged                                             fix foo (watcher)
+      2b3c4d5e  idle  #1235 open, watcher gone, last log: pr 1235: new posts  fix bar (watcher)
+      3c4d5e6f  idle  no watcher log mentions this session                     fix baz (watcher)
+
+    Sessions with a running watcher but not tagged watcher
+      1a2b3c4d  idle  #1234  fix foo
+
+    Sessions of merged PRs
+      1a2b3c4d  done  #1234  pinned, not tagged merged  fix foo (watcher)
+
+The sessions are those of ``claude agents --json --all`` in every Claude
+Code configuration directory, $CLAUDE_CONFIG_DIR and each ~/.claude*
+holding a jobs directory, the pins their jobs/pins.json, and which PRs
+a session watched comes from the registry's log/pr-<pr>.log files.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import filedb  # noqa: E402
+from llm_review_api import ISSUE_CLASSIFICATIONS  # noqa: E402
+
+STATUS_COLORS = {"FIX": "\033[1;31m", "push": "\033[33m", "ok": "\033[32m"}
+
+WATCHING = re.compile(r"watching pr (\d+) in (\S+) for session (\S+),")
+
+
+def tagged(name: str, tag: str) -> bool:
+    """Whether the session ``name`` carries ``tag``, singular or plural,
+    as a word in parentheses."""
+    return re.search(rf"\([^)]*\b{tag}s?\b", name, re.I) is not None
+
+
+def config_dirs() -> list[Path]:
+    """The Claude Code configuration directories whose sessions and pins
+    the report covers."""
+    dirs = {Path(os.environ["CLAUDE_CONFIG_DIR"])} if "CLAUDE_CONFIG_DIR" in os.environ else set()
+    return sorted(dirs | {d for d in Path.home().glob(".claude*") if (d / "jobs").is_dir()})
+
+
+def sessions_of(config_dir: Path) -> list[dict]:
+    listing = subprocess.run(["claude", "agents", "--json", "--all"], capture_output=True, text=True,
+                             check=True, env={**os.environ, "CLAUDE_CONFIG_DIR": str(config_dir)})
+    return json.loads(listing.stdout)
+
+
+def pins_of(config_dir: Path) -> set[str]:
+    try:
+        return set(json.loads((config_dir / "jobs" / "pins.json").read_text()))
+    except FileNotFoundError:
+        return set()
+
+
+def snapshot(db_root: str, pr: str) -> dict:
+    return filedb.Db(Path(db_root)).get(filedb.ITEM_STATE, "pr", pr) or {}
+
+
+def watched_prs(registry: Path) -> dict[str, dict[str, tuple[str, str]]]:
+    """Per session id, per PR a watcher of the session logged: the db
+    root and the last line of that PR's log."""
+    history: dict[str, dict[str, tuple[str, str]]] = {}
+    for log in sorted((registry / "log").glob("pr-*.log")):
+        lines = log.read_text().splitlines()
+        for pr, db_root, session in (match.groups() for match in map(WATCHING.search, lines) if match):
+            history.setdefault(session, {})[pr] = (db_root, lines[-1][20:])
+    return history
+
+
+def fate(pr: str, db_root: str, last_log: str) -> str:
+    """Why no watcher of ``pr`` runs: the PR's state, and the last log
+    line when it is still open."""
+    state = snapshot(db_root, pr).get("state") or "unknown"
+    return f"#{pr} {state}" + (f", watcher gone, last log: {last_log}" if state == "open" else "")
+
+
+def head_review(db: filedb.Db, number: str, head: str | None) -> dict | None:
+    """The newest finished review of the PR at ``head`` among its base
+    and sample tickets."""
+    base_state = db.find("pr", number)
+    tickets = (db.get(state, "pr", token) or {} for state, token in
+               ([(base_state, number)] if base_state else []) + db.evaluations("pr", number))
+    return max((ticket for ticket in tickets
+                if ticket.get("llm_at") and ticket.get("expected_head_sha") == head),
+               key=lambda ticket: ticket["llm_at"], default=None)
+
+
+def head_branch(watcher: dict) -> str:
+    """The PR's head branch, taken from the PR's base ticket; the
+    watched branch's own name when that does not say."""
+    db, number = filedb.Db(Path(watcher["db_root"])), str(watcher["pr"])
+    state = db.find("pr", number)
+    ticket = db.get(state, "pr", number) if state else None
+    return (ticket or {}).get("head_branch") or watcher["branch"]
+
+
+def section(title: str, rows: list[tuple[str, ...]], color: bool = False) -> str:
+    """The rows as a titled block with aligned columns, empty when there
+    are none. With ``color``, a row is painted by the first word of its
+    third cell, the status."""
+    if not rows:
+        return ""
+    widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]))]
+    lines = [title]
+    for row in rows:
+        line = "  " + "  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip()
+        paint = STATUS_COLORS.get(row[2].split()[0]) if color else None
+        lines.append(f"{paint}{line}\033[0m" if paint else line)
+    return "\n".join(lines) + "\n"
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[1],
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--registry", type=Path, default=Path.home() / ".fairy" / "watchers",
+                    help="directory listing the running watchers")
+    ap.add_argument("--config-dir", type=Path, action="append",
+                    help="Claude Code configuration directory to take sessions and pins from, repeatable "
+                    "(default: $CLAUDE_CONFIG_DIR and every ~/.claude* with a jobs directory)")
+    args = ap.parse_args()
+    dirs = args.config_dir or config_dirs()
+    running = [json.loads(entry.read_text()) for entry in sorted(args.registry.glob("*~*~*"))]
+    sessions = [session for config_dir in dirs for session in sessions_of(config_dir)]
+    pins = set().union(*map(pins_of, dirs))
+    activity = {session["sessionId"]: session.get("status") or session.get("state") or "?"
+                for session in sessions}
+    watching, unwatched, unnamed, merged = [], [], [], []
+    for watcher in running:
+        pr = snapshot(watcher["db_root"], str(watcher["pr"]))
+        local = subprocess.run(["git", "-C", watcher["worktree"], "rev-parse", "--verify", "--quiet",
+                                "refs/heads/" + watcher["branch"]], capture_output=True, text=True)
+        tip = local.stdout.strip() or local.stderr.strip() or "missing"
+        remote = head_branch(watcher)
+        pushed = subprocess.run(["git", "-C", watcher["worktree"], "for-each-ref", "--points-at", tip,
+                                 f"refs/remotes/*/{remote}"], capture_output=True, text=True).stdout
+        review = head_review(filedb.Db(Path(watcher["db_root"])), str(watcher["pr"]), pr.get("head_sha"))
+        verdict = ((review or {}).get("review") or {}).get("classification")
+        if pr.get("state") == "open":
+            watching.append((
+                f"#{watcher['pr']}", activity.get(watcher["session"], "no session"),
+                "pushed, not yet seen by fairy" if pushed and tip != pr.get("head_sha")
+                else f"push {pr.get('head_sha', '?')[:12]}...{tip[:12]}" if tip != pr.get("head_sha")
+                else f"{'FIX' if verdict in ISSUE_CLASSIFICATIONS else 'ok'} {verdict}" if review
+                else "no review of this head",
+                watcher["branch"] if remote == watcher["branch"] else f"{watcher['branch']}:{remote}",
+                watcher["worktree"]))
+    attached = {watcher["session"]: watcher["pr"] for watcher in running}
+    history = watched_prs(args.registry)
+    for session in sessions:
+        name, short = session.get("name") or "", session["sessionId"][:8]
+        doing = activity[session["sessionId"]]
+        prs = history.get(session["sessionId"], {})
+        if tagged(name, "watcher") and session["sessionId"] not in attached:
+            unwatched.append((short, doing, "; ".join(fate(pr, *prs[pr]) for pr in prs)
+                              or "no watcher log mentions this session", name))
+        if not tagged(name, "watcher") and session["sessionId"] in attached:
+            unnamed.append((short, doing, f"#{attached[session['sessionId']]}", name))
+        if prs and all(snapshot(db_root, pr).get("state") == "merged" for pr, (db_root, _) in prs.items()):
+            faults = [fault for fault, found in (("pinned", short in pins),
+                                                 ("not tagged merged", not tagged(name, "merged"))) if found]
+            if faults:
+                merged.append((short, doing, ", ".join(f"#{pr}" for pr in prs), ", ".join(faults), name))
+    print("\n".join(filter(None, (
+        section("Watched PRs", watching, color=sys.stdout.isatty() and not os.environ.get("NO_COLOR")),
+        section("Sessions tagged watcher without a running watcher", unwatched),
+        section("Sessions with a running watcher but not tagged watcher", unnamed),
+        section("Sessions of merged PRs", merged)))), end="")
+
+
+if __name__ == "__main__":
+    main()

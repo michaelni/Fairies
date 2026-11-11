@@ -1,0 +1,143 @@
+"""
+/*
+ * Copyright (C) 2026 Michael Niedermayer
+ *
+ * This file is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ *
+ * This file is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * Additional permission:
+ *
+ * Michael Niedermayer is permitted to relicense this file, in whole or
+ * in part, under any version of the GNU General Public License, the GNU
+ * Affero General Public License, or the GNU Lesser General Public License
+ * published by the Free Software Foundation.
+ *
+ * This additional permission is personal to Michael Niedermayer.  It is
+ * not transferable and does not grant any other person permission to
+ * relicense this file under a different license.
+ *
+ * This additional permission may be removed from modified copies of this
+ * file.  Removal of this additional permission does not affect the
+ * licensing of the file under the GNU General Public License version 2.
+ */
+
+tools/watcher_status.py reports the watched branches not at their PR
+head and the sessions whose name tags or pin disagree with their watcher.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import filedb  # noqa: E402
+
+SCRIPT = REPO_ROOT / "tools" / "watcher_status.py"
+SESSIONS = [("aaaaaaaa", "pushed work (watcher)", "idle"), ("bbbbbbbb", "ahead work", "busy"),
+            ("cccccccc", "old thing (watcher)", "done"), ("dddddddd", "gone branch (2 Watchers)", "idle"),
+            ("eeeeeeee", "two prs (merged)", "done"), ("ffffffff", "done (PR merged)", "done"),
+            ("gggggggg", "dead one (watcher)", "stopped"), ("hhhhhhhh", "nothing (watcher)", "idle"),
+            ("iiiiiiii", "review-watcher tool", "done")]
+
+
+def _git(repo: Path, *args: str) -> str:
+    env = {"GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@x",
+           "GIT_COMMITTER_NAME": "T", "GIT_COMMITTER_EMAIL": "t@x",
+           "PATH": "/usr/bin:/bin:/usr/local/bin"}
+    return subprocess.run(["git", "-C", str(repo), *args],
+                          capture_output=True, check=True, text=True, env=env).stdout
+
+
+@unittest.skipUnless(shutil.which("git"), "git required")
+class WatcherStatusTests(unittest.TestCase):
+    def test_reports_unpushed_branches_and_misnamed_sessions(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="watcher-status-") as tmp:
+            repo = Path(tmp) / "repo"
+            _git(Path(tmp), "init", "--quiet", "--initial-branch=master", str(repo))
+            _git(repo, "commit", "-qm", "base", "--allow-empty")
+            pushed = _git(repo, "rev-parse", "master").strip()
+            _git(repo, "branch", "pushed")
+            _git(repo, "commit", "-qm", "unpushed", "--allow-empty")
+            unpushed = _git(repo, "rev-parse", "master").strip()
+            _git(repo, "branch", "ahead")
+            _git(repo, "branch", "sent")
+            _git(repo, "update-ref", "refs/remotes/fork/ff-sent", unpushed)
+            db = filedb.Db(Path(tmp) / "db")
+            registry = Path(tmp) / "watchers"
+            (registry / "log").mkdir(parents=True)
+            for number, state in ((1, "open"), (2, "open"), (3, "merged"), (4, "open"), (5, "open")):
+                db.push(filedb.ITEM_STATE, "pr", str(number), {
+                    "state": state, "head_sha": pushed,
+                    "html_url": f"https://forge.example/pulls/{number}"})
+            db.push("skipped", "pr", "2", {"head_branch": "ff-ahead"})
+            db.push("skipped", "pr", "5", {"head_branch": "ff-sent"})
+            db.push("reviewed", "pr", "1s1", {"llm_at": "2026-07-19T10:00:00+00:00", "expected_head_sha": pushed,
+                                              "review": {"classification": "moderate_issues"}})
+            db.push("posted", "pr", "1", {"llm_at": "2026-07-18T10:00:00+00:00", "expected_head_sha": pushed,
+                                          "review": {"classification": "approve"}})
+            for number, branch, session in ((1, "pushed", "aaaaaaaa"), (2, "ahead", "bbbbbbbb"),
+                                            (4, "gone", "dddddddd"), (5, "sent", "aaaaaaaa")):
+                (registry / f"{number}~{branch}~{session}-full").write_text(json.dumps(
+                    {"pr": number, "branch": branch, "worktree": str(repo), "session": f"{session}-full",
+                     "db_root": str(db.root)}))
+            stamp = "2026-07-19 10:00:00 "
+            (registry / "log" / "pr-3.log").write_text("".join(
+                f"{stamp}watching pr 3 in {db.root} for session {session}-full, handled {{}}\n"
+                for session in ("cccccccc", "eeeeeeee", "ffffffff")) + f"{stamp}pr 3 is merged, done\n")
+            (registry / "log" / "pr-1.log").write_text("".join(
+                f"{stamp}watching pr 1 in {db.root} for session {session}-full, handled {{}}\n"
+                for session in ("eeeeeeee", "gggggggg")) + f"{stamp}pr 1: new posts ['comment x']\n")
+            config_dir = Path(tmp) / "claude"
+            (config_dir / "jobs").mkdir(parents=True)
+            (config_dir / "jobs" / "pins.json").write_text(json.dumps(["cccccccc"]))
+            fake_bin = Path(tmp) / "bin"
+            fake_bin.mkdir()
+            listing = json.dumps([{"sessionId": f"{short}-full", "name": name,
+                                   **({"status": doing} if doing in ("busy", "idle") else {"state": doing})}
+                                  for short, name, doing in SESSIONS])
+            (fake_bin / "claude").write_text(f"#!/bin/sh\ncat <<'EOF'\n{listing}\nEOF\n")
+            (fake_bin / "claude").chmod(0o755)
+
+            out = subprocess.run([sys.executable, str(SCRIPT), "--registry", str(registry),
+                                  "--config-dir", str(config_dir)],
+                                 capture_output=True, text=True, check=True,
+                                 env={**os.environ, "PATH": f"{fake_bin}:/usr/bin:/bin"}).stdout
+            self.assertEqual([re.split("  +", line.strip()) for line in out.splitlines()], [
+                ["Watched PRs"],
+                ["#1", "idle", "FIX moderate_issues", "pushed", str(repo)],
+                ["#2", "busy", f"push {pushed[:12]}...{unpushed[:12]}", "ahead:ff-ahead", str(repo)],
+                ["#4", "idle", f"push {pushed[:12]}...missing", "gone", str(repo)],
+                ["#5", "idle", "pushed, not yet seen by fairy", "sent:ff-sent", str(repo)],
+                [""],
+                ["Sessions tagged watcher without a running watcher"],
+                ["cccccccc", "done", "#3 merged", "old thing (watcher)"],
+                ["gggggggg", "stopped", "#1 open, watcher gone, last log: pr 1: new posts ['comment x']",
+                 "dead one (watcher)"],
+                ["hhhhhhhh", "idle", "no watcher log mentions this session", "nothing (watcher)"],
+                [""],
+                ["Sessions with a running watcher but not tagged watcher"],
+                ["bbbbbbbb", "busy", "#2", "ahead work"],
+                [""],
+                ["Sessions of merged PRs"],
+                ["cccccccc", "done", "#3", "pinned, not tagged merged", "old thing (watcher)"],
+            ])
+
+if __name__ == "__main__":
+    unittest.main()

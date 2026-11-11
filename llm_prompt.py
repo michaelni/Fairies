@@ -787,7 +787,7 @@ You can fetch from it and you can push to it. This lets you publish or persist w
 - Re-declare (``branches`` / ``pull_requests``) the draft branches worth keeping, force-push amendments before declaring, and drop the message text of what you leave undeclared.
 
 ''' * (persist_branches and combiner)}\
-{'''The branches the verdict declares are on your fairy remotes: fetch them (``git fetch fairy``) and inspect their commits with git (``git log fairy/<branch>``, ``git show``) instead of trusting the message's description of them.
+{'''The branches the verdict declares are on your fairy remotes: fetch them (``git fetch fairy``) and inspect their commits with git (``git log fairy/<branch>``, ``git show``) instead of trusting the message's description of them. The forge shows them publicly as ``fairy/<branch>``.
 
 ''' * (persist_branches and vetter)}\
 """

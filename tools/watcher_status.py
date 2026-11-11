@@ -36,10 +36,11 @@ being worked on is not pushed.
 Every watched open PR is listed with its status: the revision range to
 push, for git range-diff, when the local tip is neither the PR's head
 as fairy last saw it nor a remote-tracking ref of the PR's head branch;
-that it is pushed but fairy has not seen it; or fairy's review of the
-head, as FIX when it found moderate or major issues and ok otherwise.
-The branch is given as the refspec to push when the PR's head branch is
-named differently. On a terminal the lines are colored by status.
+that it is pushed but fairy has not seen it; that fairy's scan has not
+seen the PR; or fairy's review of the head, as FIX when it found
+moderate or major issues and ok otherwise. The branch is given as the
+refspec to push when the PR's head branch is named differently. On a
+terminal the lines are colored by status.
 
 The other sections list the sessions tagged watcher without a running
 watcher, with what the watcher logs say became of it; the sessions a
@@ -54,6 +55,7 @@ name, as in "fix foo (watcher)" or "fix foo (PR merged)":
       #1238  idle  ok minor_issues_approve           fix-quux            /home/me/project/fix-quux
       #1236  idle  pushed, not yet seen by fairy     fix-baz             /home/me/project/fix-baz
       #1237  idle  no review of this head            fix-qux             /home/me/project/fix-qux
+      #1239  idle  waiting for fairy's scan          fix-new             /home/me/project/fix-new
 
     Sessions tagged watcher without a running watcher
       1a2b3c4d  done  #1234 merged                                             fix foo (watcher)
@@ -191,6 +193,10 @@ def main() -> None:
                 for session in sessions}
     watching, unwatched, unnamed, merged = [], [], [], []
     for watcher in running:
+        if not watcher["db_root"]:
+            watching.append((f"#{watcher['pr']}", activity.get(watcher["session"], "no session"),
+                             "waiting for fairy's scan", watcher["branch"], watcher["worktree"]))
+            continue
         pr = snapshot(watcher["db_root"], str(watcher["pr"]))
         local = subprocess.run(["git", "-C", watcher["worktree"], "rev-parse", "--verify", "--quiet",
                                 "refs/heads/" + watcher["branch"]], capture_output=True, text=True)

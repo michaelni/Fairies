@@ -54,7 +54,7 @@ SESSIONS = [("aaaaaaaa", "pushed work (watcher)", "idle"), ("bbbbbbbb", "ahead w
             ("cccccccc", "old thing (watcher)", "done"), ("dddddddd", "gone branch (2 Watchers)", "idle"),
             ("eeeeeeee", "two prs (merged)", "done"), ("ffffffff", "done (PR merged)", "done"),
             ("gggggggg", "dead one (watcher)", "stopped"), ("hhhhhhhh", "nothing (watcher)", "idle"),
-            ("iiiiiiii", "review-watcher tool", "done")]
+            ("iiiiiiii", "review-watcher tool", "done"), ("jjjjjjjj", "unseen pr (watcher)", "idle")]
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -97,6 +97,9 @@ class WatcherStatusTests(unittest.TestCase):
                 (registry / f"{number}~{branch}~{session}-full").write_text(json.dumps(
                     {"pr": number, "branch": branch, "worktree": str(repo), "session": f"{session}-full",
                      "db_root": str(db.root)}))
+            (registry / "6~unseen~jjjjjjjj-full").write_text(json.dumps(
+                {"pr": 6, "branch": "unseen", "worktree": str(repo), "session": "jjjjjjjj-full",
+                 "db_root": None}))
             stamp = "2026-07-19 10:00:00 "
             (registry / "log" / "pr-3.log").write_text("".join(
                 f"{stamp}watching pr 3 in {db.root} for session {session}-full, handled {{}}\n"
@@ -125,6 +128,7 @@ class WatcherStatusTests(unittest.TestCase):
                 ["#2", "busy", f"push {pushed[:12]}...{unpushed[:12]}", "ahead:ff-ahead", str(repo)],
                 ["#4", "idle", f"push {pushed[:12]}...missing", "gone", str(repo)],
                 ["#5", "idle", "pushed, not yet seen by fairy", "sent:ff-sent", str(repo)],
+                ["#6", "idle", "waiting for fairy's scan", "unseen", str(repo)],
                 [""],
                 ["Sessions tagged watcher without a running watcher"],
                 ["cccccccc", "done", "#3 merged", "old thing (watcher)"],

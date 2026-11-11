@@ -315,11 +315,21 @@ def main() -> None:
     os.dup2(logfd, 2)
     os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    entry = args.registry / f"{number}~{branch.replace('/', '_')}~{session['id']}"
+    atexit.register(entry.unlink, missing_ok=True)
+
+    def register() -> None:
+        entry.write_text(json.dumps({"pr": args.pr, "branch": branch, "worktree": worktree,
+                                     "session": session["id"], "pid": os.getpid(),
+                                     "db_root": db and str(db.root)}, indent=1))
+
+    register()
     deadline = time.monotonic() + SCAN_WAIT
     while db is None and time.monotonic() < deadline:
         log(f"no fairy db knows PR {number} yet, waiting for the scan")
         time.sleep(args.interval)
         if db := known_db():
+            register()
             post(session, startup(db))
     if db is None:
         sys.exit(f"no fairy db below {workset.DB_PARENT} knows PR {number}")
@@ -345,11 +355,6 @@ def main() -> None:
     if args.wake_now:
         seen["reviews"] = {}
     handled.write_text(json.dumps(seen, indent=1))
-    entry = args.registry / f"{number}~{branch.replace('/', '_')}~{session['id']}"
-    entry.write_text(json.dumps({"pr": args.pr, "branch": branch, "worktree": worktree,
-                                 "session": session["id"], "pid": os.getpid(),
-                                 "db_root": str(db.root)}, indent=1))
-    atexit.register(entry.unlink, missing_ok=True)
     log(f"watching pr {number} in {db.root} for session {session['id']}, handled {seen}")
     while True:
         snapshot = db.get(filedb.ITEM_STATE, "pr", number) or {}

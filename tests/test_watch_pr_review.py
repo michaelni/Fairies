@@ -1,0 +1,95 @@
+"""
+/*
+ * Copyright (C) 2026 Michael Niedermayer
+ *
+ * This file is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ *
+ * This file is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * Additional permission:
+ *
+ * Michael Niedermayer is permitted to relicense this file, in whole or
+ * in part, under any version of the GNU General Public License, the GNU
+ * Affero General Public License, or the GNU Lesser General Public License
+ * published by the Free Software Foundation.
+ *
+ * This additional permission is personal to Michael Niedermayer.  It is
+ * not transferable and does not grant any other person permission to
+ * relicense this file under a different license.
+ *
+ * This additional permission may be removed from modified copies of this
+ * file.  Removal of this additional permission does not affect the
+ * licensing of the file under the GNU General Public License version 2.
+ */
+
+tools/watch_pr_review.py refuses a PR that fairy's scan has passed.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import filedb  # noqa: E402
+import workset  # noqa: E402
+
+SCRIPT = REPO_ROOT / "tools" / "watch_pr_review.py"
+sys.path.insert(0, str(SCRIPT.parent))
+import watch_pr_review  # noqa: E402
+
+
+def _stored(root: Path, number: str, age: float) -> filedb.Db:
+    """A db at ``root`` whose scan stored PR ``number`` ``age`` seconds ago."""
+    db = filedb.Db(root)
+    db.push(filedb.ITEM_STATE, "pr", number, {"state": "open"})
+    stored_at = time.time() - age
+    os.utime(db.path(filedb.ITEM_STATE, "pr", number), (stored_at, stored_at))
+    return db
+
+
+class WatchPrReviewTests(unittest.TestCase):
+    def test_scan_passed_needs_a_later_item_stored_long_ago(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp:
+            db = _stored(Path(tmp) / "old", "10", 2 * watch_pr_review.SCAN_WAIT)
+            self.assertTrue(watch_pr_review.scan_passed(db, "9"))
+            self.assertFalse(watch_pr_review.scan_passed(db, "10"))
+            self.assertFalse(watch_pr_review.scan_passed(_stored(Path(tmp) / "new", "10", 0), "9"))
+
+    @unittest.skipUnless(shutil.which("git"), "git required")
+    def test_refuses_a_pr_the_scan_of_its_repository_passed(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp:
+            db_parent = Path(tmp) / ".fairy" / "db"
+            passed = workset.repo_dir(db_parent, forge_type="gitea", account="a", owner="Own", repo="proj")
+            _stored(passed, "10", 2 * watch_pr_review.SCAN_WAIT)
+            _stored(workset.repo_dir(db_parent, forge_type="gitea", account="a", owner="Own", repo="other"),
+                    "2", 2 * watch_pr_review.SCAN_WAIT)
+            repo = Path(tmp) / "repo"
+            subprocess.run(["git", "init", "--quiet", "--initial-branch=master", str(repo)], check=True)
+            subprocess.run(["git", "-C", str(repo), "remote", "add", "forge", "https://forge.example/own/proj.git"],
+                           check=True)
+            run = subprocess.run([sys.executable, str(SCRIPT), "--pr", "5"], cwd=repo,
+                                 capture_output=True, text=True,
+                                 env={**os.environ, "HOME": tmp, "CLAUDE_CODE_SESSION_ID": "0000",
+                                      "CLAUDE_CODE_MESSAGING_SOCKET": str(Path(tmp) / "socket")})
+            self.assertEqual(run.returncode, 2)
+            self.assertIn(f"fairy's scan will not see PR 5, it stored later items over an hour ago in {passed}\n",
+                          run.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

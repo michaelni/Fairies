@@ -36,8 +36,8 @@ Run it from the session, in the worktree of the PR's branch:
     <forgejo_fairy>/tools/watch_pr_review.py --pr PR
 
 It detaches at once, waits up to an hour for fairy's scan to see a PR
-it does not know yet, and polls the PR's tickets in the db root below
-~/.fairy/db that holds the PR. Every review the PR's base and sample
+it does not know yet, refusing a PR the scan has passed, and polls the
+PR's tickets in the db root below ~/.fairy/db that holds the PR. Every review the PR's base and sample
 tickets gain (a new ``llm_at``) that is classified moderate_issues or
 major_issues is posted into the session as a request to fix the issues
 on the local branch; a session that no longer runs is resumed in the
@@ -86,6 +86,7 @@ from common import iso_to_dt  # noqa: E402
 WAKE_ON = ("moderate_issues", "major_issues")
 GATE_STATES = ("skipped", "ci-blocked", "merge-ready", "awaiting-approver", "error")
 SETTLE_REASON = "activity is newer than threshold"
+SCAN_WAIT = 3600
 _LOGIN = re.compile(r"[A-Za-z0-9_.-]+")
 
 
@@ -149,6 +150,13 @@ def needs_review(db: filedb.Db, number: str, snapshot: dict, tip: str | None) ->
         and not any(ticket.get("expected_head_sha") == head
                     and (state in ("queued", "llm") or ticket.get("llm_at"))
                     for _, state, ticket in pr_tickets)
+
+
+def scan_passed(db: filedb.Db, number: str) -> bool:
+    """Whether fairy's scan stored an item numbered above ``number``
+    over SCAN_WAIT seconds ago."""
+    return any(filedb.forge_number(token) > int(number) and mtime < time.time() - SCAN_WAIT
+               for _, token, mtime in db.list_state_stat(filedb.ITEM_STATE))
 
 
 def fairy_login(db: filedb.Db, number: str) -> str | None:
@@ -263,6 +271,8 @@ def main() -> None:
     number = str(args.pr)
     roots = [args.db_root] if args.db_root else sorted(workset.DB_PARENT.glob("*"))
     dbs = [filedb.Db(root) for root in roots if (root / filedb.ITEM_STATE).is_dir()]
+    if not dbs:
+        ap.error(f"no fairy db at {args.db_root or workset.DB_PARENT}")
     try:
         worktree, branch = git("rev-parse", "--show-toplevel"), git("branch", "--show-current")
     except subprocess.CalledProcessError as exc:
@@ -287,6 +297,14 @@ def main() -> None:
         return next((db for db in dbs if db.get(filedb.ITEM_STATE, "pr", number)), None)
 
     db = known_db()
+    if db is None:
+        remotes = re.findall(r"[:/]([^/:\s]+)/([^/\s]+?)(?:\.git)?/?\s", git("remote", "-v"))
+        repo_roots = {root for owner, repo in remotes
+                      for root in workset.repo_dirs(workset.DB_PARENT, owner=owner, repo=repo)}
+        repo_dbs = [repo_db for repo_db in dbs if repo_db.root in repo_roots] or dbs
+        if all(scan_passed(repo_db, number) for repo_db in repo_dbs):
+            ap.error(f"fairy's scan will not see PR {number}, it stored later items over an hour "
+                     f"ago in {', '.join(str(repo_db.root) for repo_db in repo_dbs)}")
     print(startup(db) if db else f"watch_pr_review.py waits for fairy's scan to see PR #{number} "
           f"and then reports here which paths it uses.", flush=True)
     if os.fork():
@@ -297,7 +315,7 @@ def main() -> None:
     os.dup2(logfd, 2)
     os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    deadline = time.monotonic() + 3600
+    deadline = time.monotonic() + SCAN_WAIT
     while db is None and time.monotonic() < deadline:
         log(f"no fairy db knows PR {number} yet, waiting for the scan")
         time.sleep(args.interval)

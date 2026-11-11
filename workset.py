@@ -50,6 +50,7 @@ from typing import Callable
 __all__ = [
     "DB_PARENT",
     "repo_dir",
+    "repo_dirs",
     "update_json",
     "logger",
 ]
@@ -66,6 +67,14 @@ def _segment(value: str) -> str:
 def repo_dir(root: Path, *, forge_type: str, account: str, owner: str, repo: str) -> Path:
     parts = [_segment(s) for s in (forge_type, account, owner, repo)]
     return root / "~".join(parts)
+
+
+def repo_dirs(root: Path, *, owner: str, repo: str) -> list[Path]:
+    """The db directories below ``root`` of the repository, whatever
+    their forge type and account. Owner and repo match case-insensitively."""
+    wanted = [_segment(owner).lower(), _segment(repo).lower()]
+    return sorted(path for path in root.glob("*~*~*~*")
+                  if path.name.lower().split("~")[2:] == wanted)
 
 
 def update_json(path: Path, mutate: Callable[[dict], None]) -> dict | None:

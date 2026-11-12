@@ -187,7 +187,14 @@ def call_with_rate_limit_retry(
                 raise
             delay = get_rate_limit_delay(exc, attempt)
             if verbose:
-                logger.debug("rate limited during %s; retrying in %.3fs", what, delay)
+                logger.debug(
+                    "rate limited during %s code=%s req_id=%s error=%s; retrying in %.3fs",
+                    what,
+                    exc.code,
+                    exc.request_id,
+                    str(exc).replace("\n", " "),
+                    delay,
+                )
             time.sleep(delay)
         except (AuthenticationError, InternalServerError) as exc:
             last_exc = exc

@@ -167,6 +167,7 @@ class GrokReviewer(CliReviewer):
         f"Wrapper-side directory holding grok's {CREDENTIAL_NAME}, copied "
         f"into the grok container. Default: grok's own ~/{default_home}.")
     login_hint = f"run `grok login` and copy its {CREDENTIAL_NAME} to --grok-home"
+    max_prompt_bytes = 300_000
     # The model catalog grok 1.0.44 fetched on 2026-10-01 gives grok-4.7 a
     # context window of 256000 tokens, and 100 KB of C source cost about
     # 32000 of them that day; these are our choice, together about 96000

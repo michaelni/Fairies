@@ -55,12 +55,98 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from typing import Sequence
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import httpx  # noqa: E402
+from openai import RateLimitError  # noqa: E402
+
 import fairy  # noqa: E402
+import openai_common  # noqa: E402
+import openai_reviewer  # noqa: E402
+import podman_host  # noqa: E402
+
+
+def rate_limit_error(code: str) -> RateLimitError:
+    response = httpx.Response(
+        429, headers={"retry-after": "300"},
+        request=httpx.Request("POST", "https://api.openai.com/v1/responses"))
+    return RateLimitError(code, response=response, body={"code": code})
+
+
+class RefusingClient:
+    """``responses.create`` refuses flex requests with the queued error
+    codes once ``answers_before_refusals`` requests were answered."""
+
+    def __init__(self, *refusal_codes: str, answers: Sequence[object] = ("answer",),
+                 answers_before_refusals: int = 0) -> None:
+        self.refusal_codes = list(refusal_codes)
+        self.answers = list(answers)
+        self.first_refused_answer = len(answers) - answers_before_refusals
+        self.sent_tiers: list[object] = []
+        self.responses = mock.Mock()
+        self.responses.create.side_effect = self.create
+
+    def create(self, **kwargs: object) -> object:
+        self.sent_tiers.append(kwargs.get("service_tier"))
+        if (self.refusal_codes and kwargs.get("service_tier") == "flex"
+                and len(self.answers) <= self.first_refused_answer):
+            raise rate_limit_error(self.refusal_codes.pop(0))
+        return self.answers.pop(0)
+
+
+@mock.patch.object(openai_common.time, "sleep")
+class FlexRefusalFallbackTests(unittest.TestCase):
+    def test_third_flex_refusal_resends_on_default_without_waiting(self, sleep: mock.Mock) -> None:
+        client = RefusingClient(*["flex_unavailable"] * 5)
+        kwargs = {"model": "gpt-x", "service_tier": "flex"}
+        self.assertEqual("answer", openai_reviewer.create_response(
+            client, kwargs, what="test", verbose=False))
+        self.assertEqual(["flex", "flex", "flex", "default"], client.sent_tiers)
+        self.assertEqual([mock.call(300.0)] * 2, sleep.call_args_list)
+        self.assertEqual("default", kwargs["service_tier"])
+
+    def test_other_rate_limits_stay_on_flex(self, sleep: mock.Mock) -> None:
+        client = RefusingClient(*["rate_limit_exceeded"] * 5)
+        openai_reviewer.create_response(
+            client, {"model": "gpt-x", "service_tier": "flex"}, what="test", verbose=False)
+        self.assertEqual(["flex"] * 6, client.sent_tiers)
+
+    def test_tool_rounds_after_a_fallback_stay_on_default(self, sleep: mock.Mock) -> None:
+        def response(response_id: str, *, calls_shell: bool) -> mock.Mock:
+            rsp = mock.Mock()
+            rsp.id = response_id
+            rsp.dumped = {"output": [{
+                "type": "function_call", "call_id": response_id, "name": "shell",
+                "arguments": '{"command": "true"}',
+            }] if calls_shell else []}
+            return rsp
+
+        client = RefusingClient(
+            *["flex_unavailable"] * 3,
+            answers=[response("r1", calls_shell=True),
+                     response("r2", calls_shell=True),
+                     response("r3", calls_shell=False)],
+            answers_before_refusals=1)
+        session = mock.Mock(spec=podman_host.ContainerShellSession)
+        session.exec.return_value = podman_host.ExecResult(
+            exit_code=0, stdout="", stderr="", duration_s=0.01,
+            stdout_truncated=False, stderr_truncated=False)
+        with mock.patch.object(openai_reviewer, "response_to_debug_json",
+                               side_effect=lambda rsp: rsp.dumped):
+            openai_reviewer.run_responses_resolving_podman_shell(
+                client,
+                initial_kwargs={"model": "gpt-x", "service_tier": "flex"},
+                shells={"x86_64": session}, machine_labels=("x86_64",),
+                open_shell=lambda label: (session, ""),
+                max_tool_rounds=10, max_shell_timeout_s=60.0,
+                what="test", verbose=False)
+        self.assertEqual(["flex", "flex", "flex", "flex", "default", "default"],
+                         client.sent_tiers)
 
 
 class FlexFallbackExtraArgsTests(unittest.TestCase):

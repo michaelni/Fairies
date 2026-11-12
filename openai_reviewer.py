@@ -50,7 +50,7 @@ import time
 from typing import Callable, Sequence
 
 import httpx
-from openai import BadRequestError, DefaultHttpxClient, OpenAI
+from openai import BadRequestError, DefaultHttpxClient, OpenAI, RateLimitError
 
 import concurrency
 from common import dump_response_debug_artifacts, response_to_debug_json
@@ -103,6 +103,8 @@ logger = logging.getLogger(__name__)
 INHERIT_SERVICE_TIER = "__inherit__"
 
 CONTENT_FLAG_ERROR_CODES = ("cyber_policy", "invalid_prompt")
+
+MAX_FLEX_REFUSALS = 9
 
 # TCP keepalive for every OpenAI HTTP connection. The main
 # ``responses.create`` call is non-streaming, so zero bytes arriving for
@@ -293,9 +295,30 @@ def extract_function_calls_from_response(response: object) -> list[dict[str, str
 
 def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
                     what: str, verbose: bool) -> object:
-    """``responses.create`` retried while rate limited."""
+    """``responses.create`` retried while rate limited.
+
+    Once flex capacity was refused ``MAX_FLEX_REFUSALS`` times,
+    ``kwargs["service_tier"]`` is switched to ``default``.
+    """
+    flex_refusals = 0
+
+    def create() -> object:
+        nonlocal flex_refusals
+        try:
+            return client.responses.create(**kwargs)
+        except RateLimitError as exc:
+            if exc.code != "flex_unavailable":
+                raise
+            flex_refusals += 1
+            if flex_refusals < MAX_FLEX_REFUSALS:
+                raise
+        logger.warning("%s: flex refused %d times, continuing on the default service tier",
+                       what, flex_refusals)
+        kwargs["service_tier"] = "default"
+        return client.responses.create(**kwargs)
+
     return call_with_rate_limit_retry(
-        lambda: client.responses.create(**kwargs),
+        create,
         what=what,
         verbose=verbose,
         # Main LLM request: APITimeoutError / APIConnectionError
@@ -354,6 +377,7 @@ def run_responses_resolving_podman_shell(
         return resp
 
     response = create_and_dump(initial_kwargs, what)
+    previous_kwargs = initial_kwargs
     rounds = 0
     while True:
         pending = extract_function_calls_from_response(response)
@@ -418,7 +442,7 @@ def run_responses_resolving_podman_shell(
         tools = initial_kwargs.get("tools")
         if tools is not None:
             follow["tools"] = tools
-        st = initial_kwargs.get("service_tier")
+        st = previous_kwargs.get("service_tier")
         if st is not None:
             follow["service_tier"] = st
         mtc = initial_kwargs.get("max_tool_calls")
@@ -440,6 +464,7 @@ def run_responses_resolving_podman_shell(
         if pck is not None:
             follow["prompt_cache_key"] = pck
         response = create_and_dump(follow, f"{what} (podman shell follow-up)")
+        previous_kwargs = follow
 
 
 def prompt_cache_key_for(role_name: str, request: JsonObject) -> str | None:

@@ -65,6 +65,7 @@ import logging
 import math
 import queue
 import random
+import re
 import shlex
 import subprocess
 import threading
@@ -78,6 +79,8 @@ from common import (JsonObject, default_cache_path, printable,
                     tagged_thread_name)
 
 logger = logging.getLogger(__name__)
+
+_CONTAINER_ID_TAIL = re.compile(r"(?<=\b[0-9a-f]{12})[0-9a-f]{52}\b")
 
 
 @dataclass(frozen=True)
@@ -384,37 +387,37 @@ class _CmdResult:
 
 
 def _run_capture(cmd: list[str], *, timeout_s: float, label: str,
-                 input_bytes: bytes | None) -> _CmdResult:
+                 logged_cmd: str, input_bytes: bytes | None) -> _CmdResult:
     """Run ``cmd`` to completion capturing output, with debug timing logs.
 
     ``label`` tags the logs (e.g. ``"podman"`` / ``"ssh"``) so the debug
     stream stays greppable per the debug-visibility rule.
     """
-    logger.debug("%s start cmd=%s timeout=%.1fs", label, shlex.join(cmd), timeout_s)
+    logger.debug("%s start cmd=%s timeout=%.1fs", label, logged_cmd, timeout_s)
     t0 = time.monotonic()
     try:
         cp = subprocess.run(cmd, input=input_bytes, capture_output=True,
                             timeout=timeout_s, check=False)
     except subprocess.TimeoutExpired:
-        logger.error("%s timeout cmd=%s timeout=%.1fs", label, shlex.join(cmd), timeout_s)
+        logger.error("%s timeout cmd=%s timeout=%.1fs", label, logged_cmd, timeout_s)
         raise
     dt = time.monotonic() - t0
     logger.debug(
         "%s done cmd=%s rc=%d dt=%.3fs out=%d err=%d",
-        label, shlex.join(cmd), cp.returncode, dt, len(cp.stdout), len(cp.stderr),
+        label, logged_cmd, cp.returncode, dt, len(cp.stdout), len(cp.stderr),
     )
     return _CmdResult(returncode=cp.returncode, stdout=cp.stdout, stderr=cp.stderr)
 
 
 def _run_capture_capped(cmd: list[str], *, timeout_s: float, label: str,
-                        max_output_bytes: int,
+                        logged_cmd: str, max_output_bytes: int,
                         input_bytes: bytes | None) -> _CmdResult:
     """``_run_capture`` with a hard per-stream output cap: the command
     reads data out of an untrusted container, so its output must stay
     bounded, and ``subprocess.run`` would buffer without limit. Raises
     ``ContainerInfraError`` once either stream exceeds the cap."""
     logger.debug("%s start cmd=%s timeout=%.1fs cap=%d",
-                 label, shlex.join(cmd), timeout_s, max_output_bytes)
+                 label, logged_cmd, timeout_s, max_output_bytes)
     t0 = time.monotonic()
     proc = subprocess.Popen(
         cmd, stdin=subprocess.PIPE if input_bytes is not None else None,
@@ -459,7 +462,7 @@ def _run_capture_capped(cmd: list[str], *, timeout_s: float, label: str,
             rc = proc.wait(timeout=timeout_s)
         except subprocess.TimeoutExpired:
             logger.error("%s timeout cmd=%s timeout=%.1fs",
-                         label, shlex.join(cmd), timeout_s)
+                         label, logged_cmd, timeout_s)
             proc.kill()
             proc.wait()
             raise
@@ -485,7 +488,7 @@ def _run_capture_capped(cmd: list[str], *, timeout_s: float, label: str,
                 pass
     stdout, stderr = b"".join(sinks["out"]), b"".join(sinks["err"])
     logger.debug("%s done cmd=%s rc=%d dt=%.3fs out=%d err=%d", label,
-                 shlex.join(cmd), rc, time.monotonic() - t0,
+                 logged_cmd, rc, time.monotonic() - t0,
                  len(stdout), len(stderr))
     return _CmdResult(returncode=rc, stdout=stdout, stderr=stderr)
 
@@ -506,13 +509,15 @@ def run_on_remote_host(
     ``input_bytes`` is the command's stdin. Raises ``HostUnresponsive``
     when the command does not complete within ``timeout_s``.
     """
+    logged_cmd = _CONTAINER_ID_TAIL.sub("", f"{host.ssh_dest} {shlex.join(remote_argv)}")
     try:
         if max_output_bytes is not None:
             return _run_capture_capped(host.argv(remote_argv), timeout_s=timeout_s,
-                                       label="ssh", max_output_bytes=max_output_bytes,
+                                       label="ssh", logged_cmd=logged_cmd,
+                                       max_output_bytes=max_output_bytes,
                                        input_bytes=input_bytes)
         return _run_capture(host.argv(remote_argv), timeout_s=timeout_s, label="ssh",
-                            input_bytes=input_bytes)
+                            logged_cmd=logged_cmd, input_bytes=input_bytes)
     except subprocess.TimeoutExpired as exc:
         raise HostUnresponsive(
             f"{host.ssh_dest} did not answer within {timeout_s:.0f}s: "

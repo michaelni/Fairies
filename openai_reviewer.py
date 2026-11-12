@@ -291,6 +291,22 @@ def extract_function_calls_from_response(response: object) -> list[dict[str, str
     return calls
 
 
+def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
+                    what: str, verbose: bool) -> object:
+    """``responses.create`` retried while rate limited."""
+    return call_with_rate_limit_retry(
+        lambda: client.responses.create(**kwargs),
+        what=what,
+        verbose=verbose,
+        # Main LLM request: APITimeoutError / APIConnectionError
+        # are propagated to the outer caller (e.g. fairy.py)
+        # which decides whether to retry the entire wrapper. These
+        # requests are long and unpredictable, so silently re-issuing
+        # them here would risk piling up duplicate billed runs.
+        retry_transient=False,
+    )
+
+
 def run_responses_resolving_podman_shell(
     client: OpenAI,
     *,
@@ -329,12 +345,7 @@ def run_responses_resolving_podman_shell(
         nonlocal conv_path
         abort_if_cancelled()
         with concurrency.slot("openai"):
-            resp = call_with_rate_limit_retry(
-                lambda: client.responses.create(**kwargs),
-                what=what_label,
-                verbose=verbose,
-                retry_transient=False,
-            )
+            resp = create_response(client, kwargs, what=what_label, verbose=verbose)
         if debug_dir:
             conv_path = dump_response_debug_artifacts(
                 resp, kwargs, wrapper_request=wrapper_request,
@@ -854,17 +865,8 @@ class OpenAIReviewer(Reviewer):
             else:
                 abort_if_cancelled()
                 with concurrency.slot("openai"):
-                    response = call_with_rate_limit_retry(
-                        lambda: client.responses.create(**response_kwargs),
-                        what="responses.create",
-                        verbose=args.verbose,
-                        # Main LLM request: APITimeoutError / APIConnectionError
-                        # are propagated to the outer caller (e.g. fairy.py)
-                        # which decides whether to retry the entire wrapper. These
-                        # requests are long and unpredictable, so silently re-issuing
-                        # them here would risk piling up duplicate billed runs.
-                        retry_transient=False,
-                    )
+                    response = create_response(client, response_kwargs,
+                                               what="responses.create", verbose=args.verbose)
         except Exception as exc:
             if args.verbose:
                 logger.debug("responses.create failed dt=%.3fs error=%s %s", time.monotonic() - create_started, type(exc).__name__, str(exc).replace("\n", " "))

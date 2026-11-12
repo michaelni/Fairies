@@ -54,6 +54,7 @@ import logging
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from typing import Callable
@@ -154,6 +155,9 @@ class CliReviewer(Reviewer):
     ``max_patch_bytes``, ``max_bundle_bytes``
         the most patch and source a run inlines when the backend takes
         part
+    ``max_prompt_bytes``
+        the most prompt the CLI is given; the context's inputs are cut
+        to fit
     ``login_hint``
         how a human restores a rejected credential
 
@@ -178,6 +182,7 @@ class CliReviewer(Reviewer):
     image_binaries: tuple[str, ...]
     max_patch_bytes: int
     max_bundle_bytes: int
+    max_prompt_bytes = sys.maxsize
     login_hint: str
 
     def __init_subclass__(cls, **kwargs: object) -> None:
@@ -342,6 +347,13 @@ class CliReviewer(Reviewer):
         ensure_quota(self.quota_key)
         use_shell = bool(ctx.machines) and ctx.open_shell is not None
         prompt = self._build_prompt(ctx, use_shell)
+        excess_bytes = len(prompt.encode(errors="replace")) - self.max_prompt_bytes
+        if excess_bytes > 0:
+            prompt = self._build_prompt(ctx.with_inputs_cut(excess_bytes), use_shell)
+            logger.info(
+                "%s prompt exceeded its %d bytes by %d, inputs cut to a prompt of %d",
+                self.backend, self.max_prompt_bytes, excess_bytes,
+                len(prompt.encode(errors="replace")))
         scratch = tempfile.mkdtemp(prefix=f"fairy-{self.backend}-")  # local staging only
         container = CliContainer(
             image=self.image, host=self.host.host,

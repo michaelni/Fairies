@@ -56,7 +56,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TypeVar
 
@@ -65,6 +65,7 @@ from common import JsonObject
 import concurrency
 from podman_host import (ContainerInfraError, ContainerShellSession, HostUnresponsive,
                          ShellHostSpec)
+from prompt_budget import fit_strings, string_bytes
 import retry_backoff
 from retry_backoff import RetryTooSoon
 
@@ -1118,6 +1119,18 @@ class ReviewContext:
         list[JsonObject]] | None = None
     drafts: list[Review] = field(default_factory=list)
     failed_reviewers: list[str] = field(default_factory=list)
+
+    def with_inputs_cut(self, cut_bytes: int) -> ReviewContext:
+        """A copy whose discussion, CI data, patch and source bundle
+        are at least ``cut_bytes`` UTF-8 bytes shorter in total, or empty."""
+        inputs = [self.request.get("discussion"), self.request.get("ci_triage"),
+                  self.patch_text, self.source_bundle]
+        discussion, ci_triage, patch_text, source_bundle = fit_strings(
+            inputs, string_bytes(inputs) - cut_bytes)
+        return replace(
+            self, patch_text=patch_text, source_bundle=source_bundle,
+            patch_truncated=self.patch_truncated or patch_text != self.patch_text,
+            request={**self.request, "discussion": discussion, "ci_triage": ci_triage})
 
     def review_drafts(self) -> list[Review]:
         """Prior drafts that are real review verdicts (excluding triage

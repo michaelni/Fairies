@@ -35,6 +35,7 @@ import subprocess
 import tempfile
 import tomllib
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -53,7 +54,9 @@ from grok_reviewer import (
     build_grok_command,
     result_event,
 )
+from llm_prompt import REVIEWER_ROLE
 from llm_review_api import ProviderTurnFailed, QuotaExhausted
+from prompt_budget import CUT_MARK
 from test_cli_container import ROLE, FakeCliContainer, make_ctx
 from test_retry_backoff import isolate
 
@@ -242,6 +245,26 @@ class GrokReviewerRunTests(unittest.TestCase):
         self.assertIn("/work/.grok-run/agent.md", self.container.cmd)
         self.assertNotIn("output_schema.json", self.container.copied)
         self.assertEqual("/work/.grok-run", self.container.dest_dirs["agent.md"])
+
+    def test_inputs_of_a_prompt_above_the_limit_are_cut_to_it(self) -> None:
+        ctx = make_ctx(
+            request={"pull_request": {"number": 7},
+                     "discussion": [{"body": "old " * 5000}, {"body": "newest comment"}],
+                     "ci_triage": {"failure_contexts": [{"log_tail": "log " * 5000}]}},
+            patch_text="patch " * 5000, source_bundle="source " * 5000)
+        reviewer = GrokReviewer(
+            "grok-4.7", name="grok:grok-4.7", host=GROK_HOST, home=_grok_home(),
+            role=replace(REVIEWER_ROLE, validate=dict))
+        limit = len(reviewer._build_prompt(ctx, True).encode()) - 50_000
+        with mock.patch.object(GrokReviewer, "max_prompt_bytes", limit):
+            self._run(ctx=ctx, reviewer=reviewer)
+        prompt = self.container.system_prompt()
+        self.assertLessEqual(len(prompt.encode()), limit)
+        self.assertGreater(len(prompt.encode()), limit - 100)
+        self.assertEqual(4, prompt.count(CUT_MARK))
+        self.assertIn("newest comment", prompt)
+        self.assertIn('"patch_truncated_by_wrapper": true', prompt)
+        self.assertEqual("patch " * 5000, ctx.patch_text)
 
     def test_no_template_delimiter_of_the_pr_text_is_left_in_the_body(self) -> None:
         patch = "run: ${{ secrets.TOKEN }} ${% raw %} ${# x #} ${VAR} $${ {{ y }} %}"

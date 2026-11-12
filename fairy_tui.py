@@ -1560,11 +1560,14 @@ class UILoop:
 
     def _llm_col(self, it: Item) -> str:
         if it.state == "llm":
-            stage = it.data.get("stage") or "llm"
+            stage = it.data.get("stage")
+            if not stage:
+                return "llm"
             if stage == "review" and it.data.get("reviewer_progress"):
                 return "".join(_REVIEWER_PROGRESS_GLYPH.get(state, "?")
                                for state in it.data["reviewer_progress"])
-            return stage.upper() if it.data.get("stage_running") else stage
+            progress = "running" if it.data.get("stage_running") else "pending"
+            return f"{stage} {_REVIEWER_PROGRESS_GLYPH[progress]}"
         if (it.repo, it.kind, it.number) in self.model.requested:
             return "requested"
         if it.state == "merge-ready" and it.data.get("approved_at"):

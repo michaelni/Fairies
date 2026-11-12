@@ -988,8 +988,8 @@ class ReviewProgressColumnTests(DbCase):
         rows = ["".join(t for _, t in r) if isinstance(r, list) else r[1]
                 for r in ui.list_rows()]
         self.assertTrue(any(" .oOx " in t for t in rows), rows)
-        self.assertTrue(any(" triage " in t for t in rows), rows)
-        self.assertTrue(any(" COMBINE " in t for t in rows), rows)
+        self.assertTrue(any(" triage . " in t for t in rows), rows)
+        self.assertTrue(any(" combine o " in t for t in rows), rows)
         self.assertEqual(set(fairy_tui._REVIEWER_PROGRESS_GLYPH),
                          set(llm_review_api.REVIEWER_PROGRESS_STATES))
 

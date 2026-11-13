@@ -52,7 +52,9 @@ class ProjectFactsTests(unittest.TestCase):
             path = Path(tmp) / "facts.md"
             path.write_text("##Facts:\nfact one")
             self.assertEqual(llm_prompt.load_project_facts(path), "##Facts:\nfact one\n\n")
-            path.write_text("  \n\n")
+            path.write_text("<!-- for\nmaintainers -->\n##Facts:\nfact <!-- why -->one\n")
+            self.assertEqual(llm_prompt.load_project_facts(path), "##Facts:\nfact one\n\n")
+            path.write_text("  \n<!-- only a comment -->\n")
             self.assertEqual(llm_prompt.load_project_facts(path), "")
 
     def test_facts_appear_in_every_role_prompt(self) -> None:

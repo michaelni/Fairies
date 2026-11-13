@@ -424,12 +424,15 @@ PROMPT_FEATURES = frozenset({
 })
 
 
-def load_project_facts(path: Path) -> str:
-    """Read a deployment's project-facts prompt section (markdown with
-    its own ``##`` heading, e.g. ``project_facts/ffmpeg.md``), normalized
+def project_facts_section(text: str) -> str:
+    """A deployment's project-facts prompt section (markdown with its
+    own ``##`` heading, e.g. ``project_facts/ffmpeg.md``), normalized
     to end in one blank line so it splices between prompt sections."""
-    text = path.read_text(encoding="utf-8")
     return text.rstrip() + "\n\n" if text.strip() else ""
+
+
+def load_project_facts(path: Path) -> str:
+    return project_facts_section(path.read_text(encoding="utf-8"))
 
 
 def generate_llm_prompt(

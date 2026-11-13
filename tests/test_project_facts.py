@@ -102,15 +102,6 @@ class ProjectFactsTests(unittest.TestCase):
                              "##Facts:\ntrunk fact\n\n")
             self.assertEqual(read(None, "fairy/project_facts.md"), "")
 
-    def test_shipped_facts_files_load(self) -> None:
-        files = sorted((REPO_ROOT / "project_facts").glob("*.md"))
-        self.assertGreaterEqual(len(files), 3)
-        for path in files:
-            with self.subTest(path=path.name):
-                facts = llm_prompt.load_project_facts(path)
-                self.assertTrue(facts.startswith("##"))
-                self.assertTrue(facts.endswith("\n\n"))
-
 
 if __name__ == "__main__":
     unittest.main()

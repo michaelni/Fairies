@@ -426,8 +426,8 @@ PROMPT_FEATURES = frozenset({
 
 def project_facts_section(text: str) -> str:
     """A deployment's project-facts prompt section (markdown with its
-    own ``##`` heading, e.g. ``project_facts/ffmpeg.md``), normalized
-    to end in one blank line so it splices between prompt sections."""
+    own ``##`` heading), normalized to end in one blank line so it
+    splices between prompt sections."""
     return text.rstrip() + "\n\n" if text.strip() else ""
 
 

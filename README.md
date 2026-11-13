@@ -140,8 +140,8 @@ you can use `--fallback-model PROVIDER:MODEL[@EFFORT]` for other failures
        git fetch fforge
 
 4. Write a project-facts file: what your build/test system is and the
-   project-specific review rules the models must know. See
-   `project_facts/*.md` for examples; pass yours with `--project-facts`.
+   project-specific review rules the models must know. Commit it to your
+   project's default branch as `fairy/project_facts.md`.
 5. Provision a podman host (below) so the models get a shell.
 6. Copy `fairy-ref.sh` to your own launcher and adjust `--owner`, `--repo`,
    `--forge-type`, `--gcli-account`, `--patch-repo`, the models, and your

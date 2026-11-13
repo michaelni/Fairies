@@ -94,7 +94,9 @@ from common import (
     apply_config_file_defaults,
     setup_logging,
 )
-from git_util import FORGE_REMOTES, git_changed_paths, git_merge_tree, git_resolve_first, git_show_file
+from git_util import (FORGE_REMOTES, git_changed_paths, git_forge_remote,
+                      git_merge_tree, git_remote_default_branch,
+                      git_resolve_first, git_show_file)
 import concurrency
 import llm_review_api
 from llm_review_api import (
@@ -124,9 +126,9 @@ from llm_prompt import (
     REVIEW_PROMPTS,
     REVIEWER_ROLE,
     UNGRADED_REVIEWER_ROLE,
-    load_project_facts,
     make_triager_role,
     make_vetter_role,
+    project_facts_section,
     review_role,
     role_with_branches,
     role_with_labels,
@@ -628,12 +630,11 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument(
         "--project-facts",
-        type=Path,
-        default=Path(__file__).resolve().parent / "project_facts" / "ffmpeg.md",
+        default="fairy/project_facts.md",
         metavar="FILE",
         help="Markdown file spliced into every role prompt as the project-facts "
-             "section; per-project deployments point this at their own file "
-             "(default: project_facts/ffmpeg.md next to this script).",
+             "section, read from the forge's default branch of --repo-root "
+             "(default: %(default)s).",
     )
     p.add_argument(
         "--use-vector-store-search",
@@ -1089,6 +1090,21 @@ def append_source_bundle_files(
     return used_paths, truncated_paths, total_bytes
 
 
+def read_project_facts(repo_root: Path | None, relpath: str) -> str:
+    """The project-facts prompt section the project keeps in ``relpath``
+    on the default branch of its forge, as last fetched; empty, logged,
+    when it keeps none."""
+    if repo_root is None:
+        return ""
+    remote = git_forge_remote(repo_root)
+    revision = f"{remote}/{git_remote_default_branch(repo_root, remote)}"
+    text = git_show_file(repo_root, revision, relpath)
+    if text is None:
+        logger.warning("no project facts at %s:%s", revision, relpath)
+        return ""
+    return project_facts_section(text)
+
+
 def resolve_target_tip(repo_root: Path, base_ref: str) -> str | None:
     """The local SHA of ``base_ref``'s tip, tried through the remotes the
     deployment fetches from; None when none of them has it."""
@@ -1508,7 +1524,7 @@ def main() -> int:
         reviewer_username = ""
 
     logger.debug("task=%s", args.task)
-    project_facts = load_project_facts(args.project_facts)
+    project_facts = read_project_facts(repo_root, args.project_facts)
     logger.debug(
         "project facts loaded from %s (%d bytes)",
         args.project_facts, len(project_facts),

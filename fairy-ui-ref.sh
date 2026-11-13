@@ -101,7 +101,6 @@ WEB_PR=(
     --patch-repo ffmpeg-web
     --llm-review-cmd "./pr_review_wrapper.py
         --repo-root ffmpeg-web
-        --project-facts project_facts/ffmpeg-web.md
         --model $MODEL
         --extra-repo-root all_ffmpeg
         --debug-response-dir openaidebug-web
@@ -112,7 +111,6 @@ FATE_PR=(
     --patch-repo fateserver
     --llm-review-cmd "./pr_review_wrapper.py
         --repo-root fateserver
-        --project-facts project_facts/fateserver.md
         --model $MODEL
         --extra-repo-root all_ffmpeg
         --debug-response-dir openaidebug-fateserver

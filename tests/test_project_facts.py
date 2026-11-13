@@ -32,6 +32,7 @@ into every role prompt, so one bot serves projects with different rules."""
 
 from __future__ import annotations
 
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -42,6 +43,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import llm_prompt  # noqa: E402
+import pr_review_wrapper  # noqa: E402
 
 
 class ProjectFactsTests(unittest.TestCase):
@@ -65,6 +67,40 @@ class ProjectFactsTests(unittest.TestCase):
                 self.assertIn(facts, prompt)
                 # Generic patch hygiene stays shared, not per-deployment.
                 self.assertIn("Additional Minor issues:", prompt)
+
+    def test_facts_are_read_from_the_forge_default_branch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            forge, checkout = Path(tmp) / "forge", Path(tmp) / "checkout"
+
+            def git(repo: Path, *args: str) -> None:
+                subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=alice",
+                     "-c", "user.email=alice@example.com", *args],
+                    check=True, capture_output=True)
+
+            def commit_facts(text: str) -> None:
+                (forge / "fairy").mkdir(exist_ok=True)
+                (forge / "fairy" / "project_facts.md").write_text(text)
+                git(forge, "add", "fairy")
+                git(forge, "commit", "-m", "facts")
+
+            forge.mkdir()
+            git(forge, "init", "--initial-branch=trunk")
+            git(forge, "commit", "--allow-empty", "-m", "root")
+            git(forge, "clone", str(forge), str(checkout))
+            read = pr_review_wrapper.read_project_facts
+            with self.assertLogs(pr_review_wrapper.logger, "WARNING"):
+                self.assertEqual(read(checkout, "fairy/project_facts.md"), "")
+
+            commit_facts("##Facts:\ntrunk fact")
+            git(forge, "checkout", "-b", "pr")
+            commit_facts("##Facts:\npr fact")
+            git(forge, "checkout", "trunk")
+            git(checkout, "fetch", "origin")
+            git(checkout, "checkout", "origin/pr")
+            self.assertEqual(read(checkout, "fairy/project_facts.md"),
+                             "##Facts:\ntrunk fact\n\n")
+            self.assertEqual(read(None, "fairy/project_facts.md"), "")
 
     def test_shipped_facts_files_load(self) -> None:
         files = sorted((REPO_ROOT / "project_facts").glob("*.md"))

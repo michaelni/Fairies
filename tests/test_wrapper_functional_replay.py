@@ -115,15 +115,20 @@ class _FakeOpenAIClient:
         self.responses = _FakeResponses(response_payload)
 
 
-_termination_watch = mock.patch.object(wrapper, "stop_containers_on_termination")
+_module_patches = (
+    mock.patch.object(wrapper, "stop_containers_on_termination"),
+    mock.patch.object(wrapper, "read_project_facts", return_value=""),
+)
 
 
 def setUpModule() -> None:
-    _termination_watch.start()
+    for patch in _module_patches:
+        patch.start()
 
 
 def tearDownModule() -> None:
-    _termination_watch.stop()
+    for patch in _module_patches:
+        patch.stop()
 
 
 class WrapperFunctionalReplayTests(unittest.TestCase):

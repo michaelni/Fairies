@@ -13,4 +13,5 @@ FATE samples that are 10kb (100kb for video) or less do not need to be trimmed. 
 API and FATE tests should not hard-code expected values in source code. Expected output belongs in tests/ref/*, with the test printing actual results and FATE comparing them against the reference files. It is ok to also print the expected result as part of printing the current value when the expected is very stable. Tests that compare to hardcoded values and fail directly should not be approved, even when hidden behind helper macros such as CHECK(). Exception is CMP = grep
 side data attached by ffmpeg code complies with the documented constraints of its type. Producers must ensure this; consumers may assume it.
 AVCodecContext.get_buffer2() buffers need to respect avcodec_align_dimensions2(). Decoders and Encoders may assume this additional padding has been allocated.
+Big-endian AArch64 is not supported.
 

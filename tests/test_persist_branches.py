@@ -1228,12 +1228,14 @@ class GcliCreatePrArgvTests(unittest.TestCase):
 
         with mock.patch.object(forge_gcli, "run_gcli_editor_submission",
                                side_effect=fake_stub):
-            forge_gcli.gcli_create_pr(
-                SimpleNamespace(gcli_account=None, forge_type=None),
-                "mm", "ffmpeg", "forkfairy", "fairy/x", "master",
-                "-Wformat fix", "the body")
+            for forge_type in (None, "github"):
+                forge_gcli.gcli_create_pr(
+                    SimpleNamespace(gcli_account=None, forge_type=forge_type),
+                    "mm", "ffmpeg", "forkfairy", "fairy/x", "master",
+                    "-Wformat fix", "the body")
         cmd, message = calls[0]
-        self.assertEqual(cmd[-2:], ["--", "-Wformat fix"])
+        self.assertEqual(cmd[-3:], ["-m", "--", "-Wformat fix"])
+        self.assertNotIn("-m", calls[1][0])
         self.assertNotIn("-T", cmd)
         self.assertEqual(message, "the body")
 

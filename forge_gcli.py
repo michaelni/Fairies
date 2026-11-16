@@ -624,7 +624,9 @@ def gcli_create_pr(
     body: str,
 ) -> None:
     """Open a pull request in ``owner``/``repo`` from
-    ``head_owner:head_branch`` into ``target``.
+    ``head_owner:head_branch`` into ``target``, on Forgejo and Gitea
+    one that the maintainers of ``owner``/``repo`` can edit (needs a
+    gcli whose ``pulls create`` takes ``-m``).
 
     Every supported forge refuses a duplicate open PR from the same
     head -- Forgejo/Gitea services/pull (ErrPullRequestAlreadyExists),
@@ -644,6 +646,7 @@ def gcli_create_pr(
         "-f", f"{head_owner}:{head_branch}",
         "-t", target,
         "-y",
+        *(["-m"] if _forge_type(args) in _FORGEJO_TYPES else []),
         # gcli getopt-parses a title starting with "-" as options
         # (verified on gcli 2.12.0); "--" pins it as the positional
         "--",

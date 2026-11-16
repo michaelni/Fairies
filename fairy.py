@@ -108,6 +108,7 @@ from common import (
 import forge_gcli
 from forge_gcli import (
     add_forge_repo_args,
+    allow_maintainer_edit,
     apply_issue_label_changes,
     build_repo_path,
     gcli_api,
@@ -1033,16 +1034,20 @@ def publish_decision_branches(
                 str(pr.get("body") or ""),
             )
         except RuntimeError as exc:
-            if not any(
-                head.get("ref") == forge_branch
-                for open_pr in list_open_prs(args, owner=spec.owner,
-                                             repo=spec.forge_repo)
-                if isinstance(head := open_pr.get("head"), dict)
-            ):
+            open_pr_number = next(
+                (open_pr["number"]
+                 for open_pr in list_open_prs(args, owner=spec.owner,
+                                              repo=spec.forge_repo)
+                 if isinstance(head := open_pr.get("head"), dict)
+                 and head.get("ref") == forge_branch),
+                None)
+            if open_pr_number is None:
                 raise
             logger.info("#%s: a pull request from %s is already open; "
                         "create refused with: %s", decision.pr_number,
                         forge_branch, exc)
+            allow_maintainer_edit(args, spec.owner, spec.forge_repo,
+                                  open_pr_number)
             continue
         logger.info("#%s: opened pull request from %s into %s of %s/%s",
                     decision.pr_number, forge_branch, pr.get("target"),

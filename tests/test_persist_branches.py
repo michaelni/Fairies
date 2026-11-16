@@ -89,6 +89,7 @@ import issue_fairy  # noqa: E402
 import podman_host  # noqa: E402
 import podman_repos  # noqa: E402
 import worker  # noqa: E402
+from test_issue_fairy import load_fixture  # noqa: E402
 from llm_review_api import (  # noqa: E402
     MAX_PERSIST_BRANCHES,
     sanitize_branch_declarations,
@@ -1161,18 +1162,21 @@ class SendPathBranchTests(unittest.TestCase):
         self.assertEqual(order[-1], "publish pr7-fix-overflow")
         self.assertIn("non-fast-forward", logs.output[0])
 
-    def test_a_refused_create_of_an_open_pr_passes(self) -> None:
-        pr_record = dict(GOOD_RECORD, branch="add-test",
-                         pr={"title": "Add test", "body": "b", "target": "master"})
-        decision = _branch_decision(pr_record)
+    def test_a_refused_create_of_an_open_pr_lets_maintainers_edit(self) -> None:
+        open_prs = load_fixture("ffmpeg_open_pulls.json")
+        pr_record = dict(GOOD_RECORD,
+                         pr={"title": "T", "body": "b", "target": "master"})
+        args = _send_args()
         with mock.patch.object(branch_persist, "publish_branch_record",
-                               return_value="fairy/add-test"), \
-                mock.patch.object(
-                    fairy, "list_open_prs",
-                    return_value=[{"head": {"ref": "fairy/add-test"}}]), \
+                               return_value=open_prs[1]["head"]["ref"]), \
+                mock.patch.object(fairy, "list_open_prs",
+                                  return_value=open_prs), \
+                mock.patch.object(fairy, "allow_maintainer_edit") as allow, \
                 mock.patch.object(fairy, "gcli_create_pr",
                                   side_effect=RuntimeError("already exists")):
-            fairy.publish_decision_branches(_send_args(), decision)
+            fairy.publish_decision_branches(args, _branch_decision(pr_record))
+        allow.assert_called_once_with(args, "mm", "ffmpeg",
+                                      open_prs[1]["number"])
 
     def test_a_refused_create_without_an_open_pr_raises(self) -> None:
         pr_record = dict(GOOD_RECORD, branch="add-test",
@@ -1238,6 +1242,26 @@ class GcliCreatePrArgvTests(unittest.TestCase):
         self.assertNotIn("-m", calls[1][0])
         self.assertNotIn("-T", cmd)
         self.assertEqual(message, "the body")
+
+
+class AllowMaintainerEditArgvTests(unittest.TestCase):
+    def _gcli_commands(self, forge_type: str) -> list[list[str]]:
+        import forge_gcli
+        with mock.patch.object(
+                forge_gcli, "run_gcli",
+                return_value=SimpleNamespace(returncode=0, stderr="")) as run:
+            forge_gcli.allow_maintainer_edit(
+                SimpleNamespace(gcli_account="acct", forge_type=forge_type),
+                "mm", "ffmpeg", 8)
+        return [call.args[1] for call in run.call_args_list]
+
+    def test_forgejo_edits_the_pull_request(self) -> None:
+        self.assertEqual(self._gcli_commands("forgejo"), [[
+            "gcli", "-a", "acct", "-t", "forgejo", "api", "-X", "PATCH",
+            "-d", '{"allow_maintainer_edit":true}', "/repos/mm/ffmpeg/pulls/8"]])
+
+    def test_github_is_sent_nothing(self) -> None:
+        self.assertEqual(self._gcli_commands("github"), [])
 
 
 class EditorStubBangLineTests(unittest.TestCase):

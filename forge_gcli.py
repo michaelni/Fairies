@@ -135,6 +135,7 @@ __all__ = [
     "MERGE_EVENT",
     "add_forge_repo_args",
     "auto_merge_state",
+    "allow_maintainer_edit",
     "apply_issue_label_changes",
     "run_item_action",
     "branch_page_url",
@@ -661,6 +662,27 @@ def gcli_create_pr(
         raise RuntimeError(
             f"gcli pulls create {head_owner}:{head_branch} -> {target} "
             f"failed with exit code {cp.returncode}:\n{cp.stderr.strip()}"
+        )
+
+
+def allow_maintainer_edit(args, owner: str, repo: str, pr_number: int) -> None:
+    """Let the maintainers of ``owner``/``repo`` edit pull request
+    ``pr_number``, which the acting account opened.
+
+    Forgejo and Gitea only, nothing is sent to other forges. Needs a
+    gcli whose ``api`` takes ``-X`` and ``-d``."""
+    if _forge_type(args) not in _FORGEJO_TYPES:
+        return
+    cmd = gcli_prefix(args) + [
+        "api", "-X", "PATCH", "-d", '{"allow_maintainer_edit":true}',
+        build_repo_path(owner, repo, f"/pulls/{pr_number}"),
+    ]
+    logger.info("+ %s", shlex.join(cmd))
+    cp = run_gcli(args, cmd)
+    if cp.returncode != 0:
+        raise RuntimeError(
+            f"gcli api PATCH failed for {owner}/{repo}#{pr_number} "
+            f"(rc={cp.returncode}): {cp.stderr.strip()}"
         )
 
 

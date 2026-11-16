@@ -710,6 +710,9 @@ def post_issue_comment(
         )
 
 
+_FORGEJO_TYPES = ("forgejo", "gitea")
+
+
 def _forge_type(args: argparse.Namespace) -> str:
     """The backend gcli will talk to; empty means gcli's own default."""
     return (getattr(args, "forge_type", None) or "gitea").lower()
@@ -745,7 +748,7 @@ def issues_listing_takes_type_filter(args: argparse.Namespace) -> bool:
     swagger; gcli's own Gitea backend passes it, gcli
     src/gitea/issues.c), GitHub's listing has no such parameter and
     surfaces every PR as an issue."""
-    return _forge_type(args) in ("forgejo", "gitea")
+    return _forge_type(args) in _FORGEJO_TYPES
 
 
 def self_login(args: argparse.Namespace) -> str | None:

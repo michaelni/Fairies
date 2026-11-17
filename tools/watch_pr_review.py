@@ -53,10 +53,12 @@ reviews of an earlier head and the posts older than the PR's last push
 count as handled, and --wake-now forgets the handled reviews.
 
 Once the local branch's tip is the PR's head and fairy's scan skipped
-the PR in that state only for its recent activity, the watcher requests
-one more fairy evaluation of the PR, unless a review of that head is
-requested, queued or done. A push thereby gets its review without the
-settle wait, and nothing fairy would not review itself.
+the PR in that state only for its recent activity, or passed it but
+keeps the unsent verdict it has, the watcher requests one more fairy
+evaluation of the PR, unless a review of that head is requested, queued
+or done. A push thereby gets its review without the settle wait or the
+operator's answer to that verdict, and nothing fairy would not review
+itself.
 
 While it runs, ~/.fairy/watchers/<pr>~<branch>~<session id> holds its
 details as JSON and ~/.fairy/watchers/log/pr-<pr>.log its log. Once
@@ -159,17 +161,20 @@ def gate_verdict(state: str, ticket: dict) -> tuple[str | None, str | None]:
 
 def needs_review(db: filedb.Db, number: str, snapshot: dict, tip: str | None) -> bool:
     """Whether the PR's head is the local branch tip ``tip`` and only
-    fairy's settle wait keeps it from a review: the gate, judging the
-    current snapshot, skipped the base ticket for recent activity, and
-    no review of the head is requested, queued or finished."""
+    fairy's settle wait or an unsent verdict keeps it from a review:
+    the gate, judging the current snapshot, skipped the base ticket for
+    recent activity or passed it while it stays in reviewed, and no
+    review of the head is requested, queued or finished."""
     head = snapshot.get("head_sha")
     if not head or head != tip or any(kind == "pr" and filedb.forge_number(token) == int(number)
                                       for kind, token in db.list_state("requests")):
         return False
     pr_tickets = tickets(db, number)
-    verdicts = [gate_verdict(state, ticket) for token, state, ticket in pr_tickets
-                if filedb.is_base(token)]
-    return verdicts == [(SETTLE_REASON, snapshot.get("updated_at"))] \
+    updated_at = snapshot.get("updated_at")
+    kept_from_review = [gate_verdict(state, ticket) == (SETTLE_REASON, updated_at)
+                        or state == "reviewed" and updated_at and gate_verdict(state, ticket) == (None, updated_at)
+                        for token, state, ticket in pr_tickets if filedb.is_base(token)]
+    return kept_from_review == [True] \
         and not any(ticket.get("expected_head_sha") == head
                     and (state in ("queued", "llm") or ticket.get("llm_at"))
                     for _, state, ticket in pr_tickets)

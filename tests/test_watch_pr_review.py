@@ -90,6 +90,24 @@ class WatchPrReviewTests(unittest.TestCase):
             self.assertIn(f"fairy's scan will not see PR 5, it stored later items over an hour ago in {passed}\n",
                           run.stderr)
 
+    def test_needs_review_when_settle_wait_or_unsent_verdict_keeps_the_head_from_a_review(self) -> None:
+        snapshot = {"head_sha": "new", "updated_at": "now"}
+        passed = {"llm_at": "t", "expected_head_sha": "old", "gate_reason": None, "gate_updated_at": "now"}
+        for state, ticket, needed in (
+                ("skipped", {"reason": watch_pr_review.SETTLE_REASON, "expected_updated_at": "now"}, True),
+                ("skipped", {"reason": watch_pr_review.SETTLE_REASON, "expected_updated_at": "earlier"}, False),
+                ("reviewed", passed, True),
+                ("reviewed", {**passed, "gate_updated_at": "earlier"}, False),
+                ("reviewed", {**passed, "gate_reason": "marked WIP/draft"}, False),
+                ("reviewed", {**passed, "expected_head_sha": "new"}, False),
+                ("posted", passed, False)):
+            with self.subTest(state=state, ticket=ticket), tempfile.TemporaryDirectory() as tmp:
+                db = filedb.Db(Path(tmp))
+                db.push(state, "pr", "7", ticket)
+                self.assertEqual(watch_pr_review.needs_review(db, "7", snapshot, "new"), needed)
+                self.assertFalse(watch_pr_review.needs_review(db, "7", snapshot, "unpushed"))
+                self.assertFalse(watch_pr_review.needs_review(db, "7", {"head_sha": "new"}, "new"))
+
     @unittest.skipUnless(shutil.which("git"), "git required")
     def test_local_branch_is_named_as_the_head_branch_else_checked_out(self) -> None:
         with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp:

@@ -372,12 +372,14 @@ def scan_side(db: filedb.Db, ns: argparse.Namespace, kind: str,
     agent's login only when there is something to gate.
     ``serve_operator`` runs before every item, so a y or r pressed
     during the pass is answered without waiting for its end."""
+    forced_ns = set(getattr(ns, fairy.FORCE_REVIEW_ATTR[kind]))
+    ns = argparse.Namespace(**{**vars(ns), fairy.FORCE_REVIEW_ATTR[kind]: forced_ns})
     if kind == "pr":
-        fetch_one, forced_ns = fairy.get_pr, ns.force_review_prs
+        fetch_one = fairy.get_pr
         wip_re = fairy.compile_wip_regex(
             fairy.DEFAULT_WIP_PREFIXES + (ns.wip_prefixes or []))
     else:
-        fetch_one, forced_ns = issue_fairy.get_issue, ns.force_review_issues
+        fetch_one = issue_fairy.get_issue
     # a request may name a sample/review token: the base item is
     # fetched and force-prepared once; tickets are created for each
     # requested evaluation
@@ -407,11 +409,7 @@ def scan_side(db: filedb.Db, ns: argparse.Namespace, kind: str,
             if db.find(kind, str(n)) in (None, "requests"):
                 db.push("error", kind, str(n),
                         {"error": f"forced fetch failed: {exc}"})
-    # Request-forced numbers bypass the gates through the same ns set
-    # the gates read; the addition is undone after the pass so a
-    # request does not force every future scan.
-    added_forced = forced_base - forced_ns
-    forced_ns |= added_forced
+    forced_ns |= forced_base
     cache_age = timedelta(hours=ns.discussion_cache_max_age_hours)
     items = [i for i in items if str(i.get("number")).isdigit()]
     open_set = {(kind, int(i["number"])) for i in items}
@@ -422,16 +420,13 @@ def scan_side(db: filedb.Db, ns: argparse.Namespace, kind: str,
     forced_ns |= requeued_forced
 
     limit = int(getattr(ns, "limit", 0) or 0)
-    try:
-        _scan_items(db, ns, kind, items, now=now, cache=cache,
-                    self_login=self_login() if items else None,
-                    forced_ns=forced_ns,
-                    wip_re=wip_re if kind == "pr" else None,
-                    cache_age=cache_age, limit=limit, evals=evals,
-                    template_only=template_only,
-                    serve_operator=serve_operator)
-    finally:
-        forced_ns -= added_forced | requeued_forced
+    _scan_items(db, ns, kind, items, now=now, cache=cache,
+                self_login=self_login() if items else None,
+                forced_ns=forced_ns,
+                wip_re=wip_re if kind == "pr" else None,
+                cache_age=cache_age, limit=limit, evals=evals,
+                template_only=template_only,
+                serve_operator=serve_operator)
     return open_set
 
 

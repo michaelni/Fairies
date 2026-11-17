@@ -797,6 +797,19 @@ class ReuseTests(AgentCase):
                       fetch=lambda ns, n: dict(make_pr(n), state="open"))
         self.assertEqual(seen, [(1, "outgoing"), (2, "posted")])
 
+    def test_answering_a_request_does_not_post_a_verdict_on_its_closed_item(self) -> None:
+        self.ns.force_review_non_open = True
+        self.db.push("requests", "pr", "5", {"action": "rerun"})
+
+        def fetch(ns, n):
+            if self.db.find("pr", "5") == "requests":
+                self.db.push("outgoing", "pr", "5", verdict_ticket(5))
+            return dict(make_pr(n), state="closed")
+
+        with mock.patch.object(fairy, "submit_decision_action") as submit:
+            self.scan([], fetch=fetch)
+        submit.assert_not_called()
+
     def test_requests_are_served_between_scanned_items(self) -> None:
         """An r pressed during a scan must not wait for the scan's end."""
         seen: list[tuple[int, str | None]] = []
@@ -873,7 +886,7 @@ class LifecycleTests(AgentCase):
         self.assertEqual(self.db.find("pr", "3"), "queued")
         self.assertTrue(self.db.get("queued", "pr", "3")["forced"])
         self.assertIsNone(self.db.get("requests", "pr", "3"))
-        self.assertEqual(self.ns.force_review_prs, set())  # undone after the pass
+        self.assertEqual(self.ns.force_review_prs, set())
 
     def test_request_for_an_unlisted_item_is_fetched_and_consumed(self) -> None:
         # A closed/merged item never appears in the open listing; the
@@ -931,6 +944,46 @@ class LifecycleTests(AgentCase):
             self.assertEqual(fairy.prepared_pr_from_dict(
                 t["prepared"]).number, 7)
             self.assertIsNone(self.db.get("requests", "pr", token))
+
+    def test_a_late_sample_request_queues_no_base_evaluation_of_another_item(self) -> None:
+        """Production #26081: its sample request was being answered
+        when the one for #26121 arrived."""
+        self.db.push("requests", "pr", "26081s2", {"action": "rerun"})
+
+        def fetch(ns, n):
+            self.db.push("requests", "pr", "26121s2", {"action": "rerun"})
+            return make_pr(n)
+
+        self.scan([], fetch=fetch)
+        self.assertEqual(self.db.list_state("queued"),
+                         [("pr", "26081s2"), ("pr", "26121s2")])
+
+    def test_a_late_sample_request_queues_no_base_evaluation_of_its_item(self) -> None:
+        self.db.push("requests", "pr", "7s1", {"action": "rerun"})
+
+        def fetch(ns, n):
+            self.db.push("requests", "pr", "7s2", {"action": "rerun"})
+            return make_pr(n)
+
+        self.scan([], fetch=fetch)
+        self.assertEqual(self.db.list_state("queued"),
+                         [("pr", "7s1"), ("pr", "7s2")])
+
+    def test_a_late_request_does_not_sample_a_forced_queued_item_again(self) -> None:
+        self.db.push("requests", "pr", "3", {"action": "rerun"})
+        self.scan([make_pr(3)])
+        self.prepare.reset_mock()
+
+        def prepare(ns, pr, **kw):
+            if pr["number"] == 1:
+                self.db.push("requests", "pr", "9", {"action": "rerun"})
+            return prepared_for(pr)
+
+        self.prepare.side_effect = prepare
+        self.scan([make_pr(1), make_pr(3), make_pr(5)])
+        self.assertEqual(sorted(call.args[1]["number"]
+                                for call in self.prepare.call_args_list),
+                         [1, 3, 5, 9])
 
     def test_request_on_a_queued_item_refreshes_it_as_forced(self) -> None:
         # r on a queued row: the worker takes forced tickets first

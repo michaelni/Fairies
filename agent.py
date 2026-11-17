@@ -1047,8 +1047,10 @@ def scan_pass(db: filedb.Db, pr_ns: argparse.Namespace | None,
                 if not late:
                     continue
                 served[kind] |= late
+                late_only = argparse.Namespace(
+                    **{**vars(ns), fairy.FORCE_REVIEW_ATTR[kind]: set()})
                 open_set.update(scan_side(
-                    db, ns, kind, [], now=now, cache=caches[kind],
+                    db, late_only, kind, [], now=now, cache=caches[kind],
                     self_login=partial(login, kind), forced=late,
                     serve_operator=serve_outgoing))
                 finish_requests(db, {kind: late}, {kind})

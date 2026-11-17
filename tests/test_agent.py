@@ -839,6 +839,20 @@ class ReuseTests(AgentCase):
         self.assertEqual([call.args[1]["number"]
                           for call in self.prepare.call_args_list], [1, 5])
 
+    def test_a_late_request_does_not_scan_the_force_review_items_again(self) -> None:
+        self.ns.force_review_prs = {7}
+
+        def prepare(ns, pr, **kw):
+            if pr["number"] == 1:
+                self.db.push("requests", "pr", "9", {"action": "rerun"})
+            return prepared_for(pr)
+
+        self.prepare.side_effect = prepare
+        self.scan([make_pr(1), make_pr(2), make_pr(7)])
+        self.assertEqual(sorted(call.args[1]["number"]
+                                for call in self.prepare.call_args_list),
+                         [1, 2, 7, 9])
+
 
 class LifecycleTests(AgentCase):
     def test_closed_item_is_cancelled_with_its_fate(self) -> None:

@@ -90,6 +90,21 @@ class WatchPrReviewTests(unittest.TestCase):
             self.assertIn(f"fairy's scan will not see PR 5, it stored later items over an hour ago in {passed}\n",
                           run.stderr)
 
+    @unittest.skipUnless(shutil.which("git"), "git required")
+    def test_local_branch_is_named_as_the_head_branch_else_checked_out(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp:
+            repo = Path(tmp) / "repo"
+            subprocess.run(["git", "init", "--quiet", "--initial-branch=work", str(repo)], check=True)
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@x",
+                            "commit", "--quiet", "--allow-empty", "-m", "c"], check=True)
+            subprocess.run(["git", "-C", str(repo), "branch", "ff-part"], check=True)
+            db = filedb.Db(Path(tmp) / "db")
+            db.push("skipped", "pr", "1", {"head_branch": "ff-part"})
+            db.push("skipped", "pr", "2", {"head_branch": "ff-renamed"})
+            db.push("skipped", "pr", "3", {})
+            for number, branch in (("1", "ff-part"), ("2", "work"), ("3", "work"), ("4", "work")):
+                self.assertEqual(watch_pr_review.local_branch(db, number, str(repo), "work"), branch)
+
 
 if __name__ == "__main__":
     unittest.main()

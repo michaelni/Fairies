@@ -35,6 +35,9 @@ Run it from the session, in the worktree of the PR's branch:
 
     <forgejo_fairy>/tools/watch_pr_review.py --pr PR
 
+The PR's local branch is the one named as the PR's head branch, else
+the checked out one.
+
 It detaches at once, waits up to an hour for fairy's scan to see a PR
 it does not know yet, refusing a PR the scan has passed, and polls the
 PR's tickets in the db root below ~/.fairy/db that holds the PR. Every review the PR's base and sample
@@ -130,6 +133,13 @@ def head_branch(db: filedb.Db, number: str) -> str | None:
     state = db.find("pr", number)
     records = (db.get(filedb.ITEM_STATE, "pr", number), db.get(state, "pr", number) if state else None)
     return next((record["head_branch"] for record in records if record and record.get("head_branch")), None)
+
+
+def local_branch(db: filedb.Db, number: str, worktree: str, checked_out: str) -> str:
+    """The PR's local branch: the one named as the PR's head branch,
+    else ``checked_out``."""
+    head = head_branch(db, number)
+    return head if head and local_tip(worktree, head) else checked_out
 
 
 def gate_verdict(state: str, ticket: dict) -> tuple[str | None, str | None]:
@@ -312,6 +322,8 @@ def main() -> None:
         if all(scan_passed(repo_db, number) for repo_db in repo_dbs):
             ap.error(f"fairy's scan will not see PR {number}, it stored later items over an hour "
                      f"ago in {', '.join(str(repo_db.root) for repo_db in repo_dbs)}")
+    else:
+        branch = local_branch(db, number, worktree, branch)
     print(startup(db) if db else f"watch_pr_review.py waits for fairy's scan to see PR #{number} "
           f"and then reports here which paths it uses.", flush=True)
     if os.fork():
@@ -336,6 +348,7 @@ def main() -> None:
         log(f"no fairy db knows PR {number} yet, waiting for the scan")
         time.sleep(args.interval)
         if db := known_db():
+            branch = local_branch(db, number, worktree, branch)
             register()
             post(session, startup(db))
     if db is None:

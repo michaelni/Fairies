@@ -125,6 +125,13 @@ def tickets(db: filedb.Db, number: str) -> list[tuple[str, str, dict]]:
             ([(base_state, number)] if base_state else []) + db.evaluations("pr", number)]
 
 
+def head_branch(db: filedb.Db, number: str) -> str | None:
+    """The PR's head branch, when the PR's base ticket says."""
+    state = db.find("pr", number)
+    ticket = db.get(state, "pr", number) if state else None
+    return (ticket or {}).get("head_branch")
+
+
 def gate_verdict(state: str, ticket: dict) -> tuple[str | None, str | None]:
     """Fairy's latest gate reason for the ticket's item and the item's
     updated_at it judged: a gate ticket is the verdict itself, any other

@@ -87,6 +87,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import filedb  # noqa: E402
 from llm_review_api import ISSUE_CLASSIFICATIONS  # noqa: E402
+from watch_pr_review import head_branch  # noqa: E402
 
 STATUS_COLORS = {"FIX": "\033[1;31m", "push": "\033[33m", "ok": "\033[32m"}
 
@@ -152,15 +153,6 @@ def head_review(db: filedb.Db, number: str, head: str | None) -> dict | None:
                key=lambda ticket: ticket["llm_at"], default=None)
 
 
-def head_branch(watcher: dict) -> str:
-    """The PR's head branch, taken from the PR's base ticket; the
-    watched branch's own name when that does not say."""
-    db, number = filedb.Db(Path(watcher["db_root"])), str(watcher["pr"])
-    state = db.find("pr", number)
-    ticket = db.get(state, "pr", number) if state else None
-    return (ticket or {}).get("head_branch") or watcher["branch"]
-
-
 def section(title: str, rows: list[tuple[str, ...]], color: bool = False) -> str:
     """The rows as a titled block with aligned columns, empty when there
     are none. With ``color``, a row is painted by the first word of its
@@ -201,7 +193,7 @@ def main() -> None:
         local = subprocess.run(["git", "-C", watcher["worktree"], "rev-parse", "--verify", "--quiet",
                                 "refs/heads/" + watcher["branch"]], capture_output=True, text=True)
         tip = local.stdout.strip() or local.stderr.strip() or "missing"
-        remote = head_branch(watcher)
+        remote = head_branch(filedb.Db(Path(watcher["db_root"])), str(watcher["pr"])) or watcher["branch"]
         pushed = subprocess.run(["git", "-C", watcher["worktree"], "for-each-ref", "--points-at", tip,
                                  f"refs/remotes/*/{remote}"], capture_output=True, text=True).stdout
         review = head_review(filedb.Db(Path(watcher["db_root"])), str(watcher["pr"]), pr.get("head_sha"))

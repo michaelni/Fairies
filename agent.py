@@ -519,6 +519,10 @@ def _scan_items(db, ns, kind, items, *, now, cache, self_login, forced_ns,
         agent_post_at = _unacknowledged_agent_post_at(prior, prior_data)
         carried = {"unacknowledged_post_at": agent_post_at} if agent_post_at else {}
         if prior == "queued" and prior_data:
+            if prior_data.get("forced") and number not in forced_ns:
+                logger.info("%s #%d was queued as forced during this pass; "
+                            "not sampled again", kind, number)
+                continue
             carried.update(skip_backoff_h=prior_data["skip_backoff_h"],
                            error_backoff_h=prior_data["error_backoff_h"])
         if prior == "skipped" and prior_data and prior_data.get("reviewed_again"):

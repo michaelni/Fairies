@@ -826,6 +826,19 @@ class ReuseTests(AgentCase):
                                (2, "queued")])
         self.assertIsNone(self.db.get("requests", "pr", "9"))
 
+    def test_a_request_served_before_its_item_is_scanned_keeps_its_ticket(self) -> None:
+        def prepare(ns, pr, **kw):
+            if pr["number"] == 1:
+                self.db.push("requests", "pr", "5", {"action": "rerun"})
+            return prepared_for(pr) if pr["number"] in ns.force_review_prs | {1} \
+                else gate_skip(pr)
+
+        self.prepare.side_effect = prepare
+        self.scan([make_pr(1), make_pr(5)])
+        self.assertTrue(self.db.get("queued", "pr", "5")["forced"])
+        self.assertEqual([call.args[1]["number"]
+                          for call in self.prepare.call_args_list], [1, 5])
+
 
 class LifecycleTests(AgentCase):
     def test_closed_item_is_cancelled_with_its_fate(self) -> None:

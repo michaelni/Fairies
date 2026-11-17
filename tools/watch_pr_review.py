@@ -97,6 +97,14 @@ def log(text: str) -> None:
     print(time.strftime("%Y-%m-%d %H:%M:%S"), text, flush=True)
 
 
+def send(messaging_socket: str, message: dict) -> None:
+    """Send ``message`` to the Claude Code session listening on
+    ``messaging_socket``."""
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.connect(messaging_socket)
+        sock.sendall(json.dumps(message).encode() + b"\n")
+
+
 def post(session: dict, text: str, resume: bool = False) -> bool:
     """Deliver ``text`` to the session as a user message. A session that
     no longer runs is resumed in the background to receive it when
@@ -114,10 +122,8 @@ def post(session: dict, text: str, resume: bool = False) -> bool:
         subprocess.run(["claude", "--bg", "--resume", session["id"], content], check=True,
                        cwd=session["cwd"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
         return True
-    with socket.socket(socket.AF_UNIX) as sock:
-        sock.connect(os.path.join(os.path.dirname(session["socket"]), f"{pid}.sock"))
-        sock.sendall(json.dumps({"type": "user", "message": {"role": "user", "content": content}})
-                     .encode() + b"\n")
+    send(os.path.join(os.path.dirname(session["socket"]), f"{pid}.sock"),
+         {"type": "user", "message": {"role": "user", "content": content}})
     return True
 
 

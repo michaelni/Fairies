@@ -145,6 +145,7 @@ __all__ = [
     "ApiObject",
     "DEFAULT_WIP_PREFIXES",
     "Decision",
+    "FORCE_REVIEW_ATTR",
     "LLMReview",
     "LabelChange",
     "add_llm_exec_args",
@@ -840,14 +841,16 @@ def validate_worker_sides(pr_ns: argparse.Namespace | None,
                 "containing {number} (e.g. fforge/pr/{number})")
 
 
+FORCE_REVIEW_ATTR = {"pr": "force_review_prs", "issue": "force_review_issues"}
+
+
 def validate_sides(pr_ns: argparse.Namespace | None,
                    issue_ns: argparse.Namespace | None) -> None:
     """validate_worker_sides plus the agent-scope checks, over full
     side namespaces (the configurator's writes, the agent's reads)."""
     validate_worker_sides(pr_ns, issue_ns)
-    for ns, forced in ((pr_ns, "force_review_prs"),
-                       (issue_ns, "force_review_issues")):
-        if ns is not None and ns.forced_only and not getattr(ns, forced):
+    for kind, ns in (("pr", pr_ns), ("issue", issue_ns)):
+        if ns is not None and ns.forced_only and not getattr(ns, FORCE_REVIEW_ATTR[kind]):
             _config_error(
                 "--forced-only requires at least one --force-review")
 

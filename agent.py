@@ -291,6 +291,7 @@ def _put_snapshot(db: filedb.Db, ns: argparse.Namespace, kind: str,
                 "labels": labels(item),
                 "base_sha": base_sha,
                 "head_sha": head_sha,
+                "head_branch": fairy.get_pr_head_branch(item),
                 "patch_ids": _patch_ids(ns, kind, token, stored, base_sha, head_sha),
                 **({field: stored[field] for field in LANDING_FIELDS if field in stored}
                    if stored.get("head_sha") == head_sha else {}),

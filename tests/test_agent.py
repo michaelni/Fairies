@@ -1949,6 +1949,7 @@ class ItemSnapshotScanTests(SendCase):
         self.assertEqual(snap["auto_merge"], "no")
         self.assertEqual(snap["base_sha"], "base1")
         self.assertEqual(snap["head_sha"], "h1")
+        self.assertEqual(snap["head_branch"], "b1")
 
     def test_without_a_mirror_the_snapshot_has_no_patch_ids(self) -> None:
         with mock.patch.object(git_util, "git_series_patch_ids") as series:

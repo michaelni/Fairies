@@ -46,8 +46,10 @@ The other sections list the sessions tagged watcher without a running
 watcher, with what the watcher logs say became of it; the sessions a
 running watcher is attached to that are not tagged watcher; and the
 sessions whose watched PRs are all merged while the session is pinned
-or not tagged merged. A tag is a word in the parentheses of the session
-name, as in "fix foo (watcher)" or "fix foo (PR merged)":
+or not tagged merged. Of these, a running session not tagged merged is
+renamed: its watcher tag becomes (merged), else (merged) is appended.
+A tag is a word in the parentheses of the session name, as in
+"fix foo (watcher)" or "fix foo (PR merged)":
 
     Watched PRs
       #1234  busy  push 0f9e8d7c6b5a...1a2b3c4d5e6f  fix-foo:ff-fix-foo  /home/me/project/fix-foo
@@ -66,7 +68,7 @@ name, as in "fix foo (watcher)" or "fix foo (PR merged)":
       1a2b3c4d  idle  #1234  fix foo
 
     Sessions of merged PRs
-      1a2b3c4d  done  #1234  pinned, not tagged merged  fix foo (watcher)
+      1a2b3c4d  stopped  #1234  pinned, not tagged merged  fix foo (watcher)
 
 The sessions are those of ``claude agents --json --all`` in every Claude
 Code configuration directory, $CLAUDE_CONFIG_DIR and each ~/.claude*
@@ -87,10 +89,11 @@ if str(REPO_ROOT) not in sys.path:
 
 import filedb  # noqa: E402
 from llm_review_api import ISSUE_CLASSIFICATIONS  # noqa: E402
-from watch_pr_review import head_branch  # noqa: E402
+from watch_pr_review import head_branch, send  # noqa: E402
 
 STATUS_COLORS = {"FIX": "\033[1;31m", "push": "\033[33m", "ok": "\033[32m"}
 
+WATCHER_TAG = re.compile(r"\([^)]*\bwatchers?\b[^)]*\)", re.I)
 WATCHING = re.compile(r"watching pr (\d+) in (\S+) for session (\S+),")
 
 
@@ -98,6 +101,24 @@ def tagged(name: str, tag: str) -> bool:
     """Whether the session ``name`` carries ``tag``, singular or plural,
     as a word in parentheses."""
     return re.search(rf"\([^)]*\b{tag}s?\b", name, re.I) is not None
+
+
+def tag_merged(config_dir: Path, session: dict) -> str:
+    """Rename a running session of ``config_dir`` to carry (merged) in
+    place of its watcher tag.
+
+    returns: the session's name afterwards, unchanged when it does not run
+    """
+    name = session.get("name") or ""
+    try:
+        peer = json.loads((config_dir / "sessions" / f"{session.get('pid')}.json").read_text())
+        if peer["sessionId"] != session["sessionId"]:
+            return name
+        merged = WATCHER_TAG.sub("(merged)", name) if tagged(name, "watcher") else f"{name} (merged)".strip()
+        send(peer["messagingSocketPath"], {"type": "control", "action": "rename", "name": merged})
+    except (OSError, ValueError, KeyError):
+        return name
+    return merged
 
 
 def config_dirs() -> list[Path]:
@@ -179,10 +200,10 @@ def main() -> None:
     args = ap.parse_args()
     dirs = args.config_dir or config_dirs()
     running = [json.loads(entry.read_text()) for entry in sorted(args.registry.glob("*~*~*"))]
-    sessions = [session for config_dir in dirs for session in sessions_of(config_dir)]
+    sessions = [(config_dir, session) for config_dir in dirs for session in sessions_of(config_dir)]
     pins = set().union(*map(pins_of, dirs))
     activity = {session["sessionId"]: session.get("status") or session.get("state") or "?"
-                for session in sessions}
+                for _, session in sessions}
     watching, unwatched, unnamed, merged = [], [], [], []
     for watcher in running:
         if not watcher["db_root"]:
@@ -209,20 +230,23 @@ def main() -> None:
                 watcher["worktree"]))
     attached = {watcher["session"]: watcher["pr"] for watcher in running}
     history = watched_prs(args.registry)
-    for session in sessions:
+    for config_dir, session in sessions:
         name, short = session.get("name") or "", session["sessionId"][:8]
         doing = activity[session["sessionId"]]
         prs = history.get(session["sessionId"], {})
+        if prs and session["sessionId"] not in attached and all(
+                snapshot(db_root, pr).get("state") == "merged" for pr, (db_root, _) in prs.items()):
+            if not tagged(name, "merged"):
+                name = tag_merged(config_dir, session)
+            faults = [fault for fault, found in (("pinned", short in pins),
+                                                 ("not tagged merged", not tagged(name, "merged"))) if found]
+            if faults:
+                merged.append((short, doing, ", ".join(f"#{pr}" for pr in prs), ", ".join(faults), name))
         if tagged(name, "watcher") and session["sessionId"] not in attached:
             unwatched.append((short, doing, "; ".join(fate(pr, *prs[pr]) for pr in prs)
                               or "no watcher log mentions this session", name))
         if not tagged(name, "watcher") and session["sessionId"] in attached:
             unnamed.append((short, doing, f"#{attached[session['sessionId']]}", name))
-        if prs and all(snapshot(db_root, pr).get("state") == "merged" for pr, (db_root, _) in prs.items()):
-            faults = [fault for fault, found in (("pinned", short in pins),
-                                                 ("not tagged merged", not tagged(name, "merged"))) if found]
-            if faults:
-                merged.append((short, doing, ", ".join(f"#{pr}" for pr in prs), ", ".join(faults), name))
     print("\n".join(filter(None, (
         section("Watched PRs", watching, color=sys.stdout.isatty() and not os.environ.get("NO_COLOR")),
         section("Sessions tagged watcher without a running watcher", unwatched),

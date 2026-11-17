@@ -37,6 +37,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -54,7 +55,9 @@ SESSIONS = [("aaaaaaaa", "pushed work (watcher)", "idle"), ("bbbbbbbb", "ahead w
             ("cccccccc", "old thing (watcher)", "done"), ("dddddddd", "gone branch (2 Watchers)", "idle"),
             ("eeeeeeee", "two prs (merged)", "done"), ("ffffffff", "done (PR merged)", "done"),
             ("gggggggg", "dead one (watcher)", "stopped"), ("hhhhhhhh", "nothing (watcher)", "idle"),
-            ("iiiiiiii", "review-watcher tool", "done"), ("jjjjjjjj", "unseen pr (watcher)", "idle")]
+            ("iiiiiiii", "review-watcher tool", "done"), ("jjjjjjjj", "unseen pr (watcher)", "idle"),
+            ("kkkkkkkk", "exited (watcher)", "stopped"), ("llllllll", "plain work", "idle")]
+RUNNING = {"cccccccc": 101, "llllllll": 102}
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -103,7 +106,8 @@ class WatcherStatusTests(unittest.TestCase):
             stamp = "2026-07-19 10:00:00 "
             (registry / "log" / "pr-3.log").write_text("".join(
                 f"{stamp}watching pr 3 in {db.root} for session {session}-full, handled {{}}\n"
-                for session in ("cccccccc", "eeeeeeee", "ffffffff")) + f"{stamp}pr 3 is merged, done\n")
+                for session in ("cccccccc", "eeeeeeee", "ffffffff", "kkkkkkkk", "llllllll"))
+                + f"{stamp}pr 3 is merged, done\n")
             (registry / "log" / "pr-1.log").write_text("".join(
                 f"{stamp}watching pr 1 in {db.root} for session {session}-full, handled {{}}\n"
                 for session in ("eeeeeeee", "gggggggg")) + f"{stamp}pr 1: new posts ['comment x']\n")
@@ -112,7 +116,16 @@ class WatcherStatusTests(unittest.TestCase):
             (config_dir / "jobs" / "pins.json").write_text(json.dumps(["cccccccc"]))
             fake_bin = Path(tmp) / "bin"
             fake_bin.mkdir()
-            listing = json.dumps([{"sessionId": f"{short}-full", "name": name,
+            (config_dir / "sessions").mkdir()
+            listeners = {}
+            for short, pid in RUNNING.items():
+                listeners[short] = socket.socket(socket.AF_UNIX)
+                self.addCleanup(listeners[short].close)
+                listeners[short].bind(str(Path(tmp) / f"{pid}.sock"))
+                listeners[short].listen()
+                (config_dir / "sessions" / f"{pid}.json").write_text(json.dumps(
+                    {"sessionId": f"{short}-full", "messagingSocketPath": str(Path(tmp) / f"{pid}.sock")}))
+            listing = json.dumps([{"sessionId": f"{short}-full", "name": name, "pid": RUNNING.get(short),
                                    **({"status": doing} if doing in ("busy", "idle") else {"state": doing})}
                                   for short, name, doing in SESSIONS])
             (fake_bin / "claude").write_text(f"#!/bin/sh\ncat <<'EOF'\n{listing}\nEOF\n")
@@ -131,17 +144,25 @@ class WatcherStatusTests(unittest.TestCase):
                 ["#6", "idle", "waiting for fairy's scan", "unseen", str(repo)],
                 [""],
                 ["Sessions tagged watcher without a running watcher"],
-                ["cccccccc", "done", "#3 merged", "old thing (watcher)"],
                 ["gggggggg", "stopped", "#1 open, watcher gone, last log: pr 1: new posts ['comment x']",
                  "dead one (watcher)"],
                 ["hhhhhhhh", "idle", "no watcher log mentions this session", "nothing (watcher)"],
+                ["kkkkkkkk", "stopped", "#3 merged", "exited (watcher)"],
                 [""],
                 ["Sessions with a running watcher but not tagged watcher"],
                 ["bbbbbbbb", "busy", "#2", "ahead work"],
                 [""],
                 ["Sessions of merged PRs"],
-                ["cccccccc", "done", "#3", "pinned, not tagged merged", "old thing (watcher)"],
+                ["cccccccc", "done", "#3", "pinned", "old thing (merged)"],
+                ["kkkkkkkk", "stopped", "#3", "not tagged merged", "exited (watcher)"],
             ])
+            renames = {}
+            for short, listener in listeners.items():
+                with listener.accept()[0] as connection, connection.makefile() as messages:
+                    renames[short] = [json.loads(message) for message in messages]
+            self.assertEqual(renames, {
+                "cccccccc": [{"type": "control", "action": "rename", "name": "old thing (merged)"}],
+                "llllllll": [{"type": "control", "action": "rename", "name": "plain work (merged)"}]})
 
 if __name__ == "__main__":
     unittest.main()

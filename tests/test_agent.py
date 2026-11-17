@@ -1007,6 +1007,14 @@ class LifecycleTests(AgentCase):
         self.assertTrue(self.db.get("queued", "pr", "1")["forced"])
         self.assertIsNone(self.db.get("requests", "pr", "1"))
 
+    def test_a_forced_queued_item_is_scanned_before_the_unforced_ones(self) -> None:
+        self.db.push("requests", "pr", "3", {"action": "rerun"})
+        self.scan([make_pr(3)])
+        self.prepare.reset_mock()
+        self.scan([make_pr(1), make_pr(3)])
+        self.assertEqual([call.args[1]["number"]
+                          for call in self.prepare.call_args_list], [3, 1])
+
     def test_sample_request_on_a_queued_item_is_answered(self) -> None:
         # production issue #23141: R on a queued item left the request
         # unanswered until the base review had run

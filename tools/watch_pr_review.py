@@ -126,10 +126,10 @@ def tickets(db: filedb.Db, number: str) -> list[tuple[str, str, dict]]:
 
 
 def head_branch(db: filedb.Db, number: str) -> str | None:
-    """The PR's head branch, when the PR's base ticket says."""
+    """The PR's head branch, when the PR's snapshot or base ticket says."""
     state = db.find("pr", number)
-    ticket = db.get(state, "pr", number) if state else None
-    return (ticket or {}).get("head_branch")
+    records = (db.get(filedb.ITEM_STATE, "pr", number), db.get(state, "pr", number) if state else None)
+    return next((record["head_branch"] for record in records if record and record.get("head_branch")), None)
 
 
 def gate_verdict(state: str, ticket: dict) -> tuple[str | None, str | None]:

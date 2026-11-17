@@ -87,7 +87,7 @@ class WatcherStatusTests(unittest.TestCase):
                     "state": state, "head_sha": pushed,
                     "html_url": f"https://forge.example/pulls/{number}"})
             db.push("skipped", "pr", "2", {"head_branch": "ff-ahead"})
-            db.push("skipped", "pr", "5", {"head_branch": "ff-sent"})
+            db.update(filedb.ITEM_STATE, "pr", "5", lambda snapshot: snapshot.update(head_branch="ff-sent"))
             db.push("reviewed", "pr", "1s1", {"llm_at": "2026-07-19T10:00:00+00:00", "expected_head_sha": pushed,
                                               "review": {"classification": "moderate_issues"}})
             db.push("posted", "pr", "1", {"llm_at": "2026-07-18T10:00:00+00:00", "expected_head_sha": pushed,

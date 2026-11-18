@@ -69,6 +69,7 @@ import fairy  # noqa: E402
 import openai_common  # noqa: E402
 import openai_reviewer  # noqa: E402
 import podman_host  # noqa: E402
+from openai_reviewer import MAX_FLEX_REFUSALS  # noqa: E402
 
 
 def rate_limit_error(code: str) -> RateLimitError:
@@ -101,13 +102,13 @@ class RefusingClient:
 
 @mock.patch.object(openai_common.time, "sleep")
 class FlexRefusalFallbackTests(unittest.TestCase):
-    def test_third_flex_refusal_resends_on_default_without_waiting(self, sleep: mock.Mock) -> None:
-        client = RefusingClient(*["flex_unavailable"] * 5)
+    def test_last_flex_refusal_resends_on_default_without_waiting(self, sleep: mock.Mock) -> None:
+        client = RefusingClient(*["flex_unavailable"] * (MAX_FLEX_REFUSALS + 2))
         kwargs = {"model": "gpt-x", "service_tier": "flex"}
         self.assertEqual("answer", openai_reviewer.create_response(
             client, kwargs, what="test", verbose=False))
-        self.assertEqual(["flex", "flex", "flex", "default"], client.sent_tiers)
-        self.assertEqual([mock.call(300.0)] * 2, sleep.call_args_list)
+        self.assertEqual(["flex"] * MAX_FLEX_REFUSALS + ["default"], client.sent_tiers)
+        self.assertEqual([mock.call(300.0)] * (MAX_FLEX_REFUSALS - 1), sleep.call_args_list)
         self.assertEqual("default", kwargs["service_tier"])
 
     def test_other_rate_limits_stay_on_flex(self, sleep: mock.Mock) -> None:
@@ -127,7 +128,7 @@ class FlexRefusalFallbackTests(unittest.TestCase):
             return rsp
 
         client = RefusingClient(
-            *["flex_unavailable"] * 3,
+            *["flex_unavailable"] * MAX_FLEX_REFUSALS,
             answers=[response("r1", calls_shell=True),
                      response("r2", calls_shell=True),
                      response("r3", calls_shell=False)],
@@ -145,7 +146,7 @@ class FlexRefusalFallbackTests(unittest.TestCase):
                 open_shell=lambda label: (session, ""),
                 max_tool_rounds=10, max_shell_timeout_s=60.0,
                 what="test", verbose=False)
-        self.assertEqual(["flex", "flex", "flex", "flex", "default", "default"],
+        self.assertEqual(["flex"] * (1 + MAX_FLEX_REFUSALS) + ["default"] * 2,
                          client.sent_tiers)
 
 

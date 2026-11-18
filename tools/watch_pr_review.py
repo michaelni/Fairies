@@ -318,8 +318,9 @@ def main() -> None:
                 f"requests a fairy review of a pushed head that has none. No action is needed now. "
                 f"Once the PR is merged it runs the commands in "
                 f"{args.registry / 'cleanup' / f'{db.root.name}~{number}'}, one per line without "
-                f"a shell; add there what removes the worktrees, branches and remote checkouts "
-                f"this PR leaves behind. Its log is {logfile}.")
+                f"a shell; add there what removes the branches and remote checkouts this PR "
+                f"leaves behind. Leave the worktrees in place, sessions are resumed in them. "
+                f"Its log is {logfile}.")
 
     def known_db() -> filedb.Db | None:
         return next((db for db in dbs if db.get(filedb.ITEM_STATE, "pr", number)), None)

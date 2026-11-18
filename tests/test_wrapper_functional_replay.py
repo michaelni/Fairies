@@ -531,15 +531,18 @@ class VetStageTests(unittest.TestCase):
                           "--vet-model", "openai:gpt-x@low", *extra)
                 self.assertEqual([tier], self.vet_tiers)
 
-    def test_triage_reply_is_vetted_and_triage_skip_is_not(self) -> None:
+    def test_triage_verdict_that_posts_is_vetted(self) -> None:
         labels = [{"label": "needs docs", "op": "add", "reason": "r", "post": False}]
-        for route, vetted in (("reply_no_verdict", True), ("skip", False)):
-            with self.subTest(route=route):
+        for route, label_changes, message in (
+                ("reply_no_verdict", labels, "see the docs"),
+                ("skip", labels, "triager: r"),
+                ("skip", [], None)):
+            with self.subTest(route=route, label_changes=label_changes):
                 ticket, seen = self._run(
                     None, "--vet-model", "openai:gpt-x@low",
                     triage={"route": route, "reason": "r", "message": "see the docs",
-                            "label_changes": labels})
-                if not vetted:
+                            "label_changes": label_changes})
+                if message is None:
                     self.assertEqual([], seen)
                     self.assertNotIn("vetting", ticket)
                     continue
@@ -547,9 +550,9 @@ class VetStageTests(unittest.TestCase):
                                  {"hold_for_human_inspection": False, "reason": "clean"})
                 [(_name, role, texts)] = seen
                 self.assertEqual("vetter", role)
-                self.assertIn("classification: reply_no_verdict", texts[-1])
+                self.assertIn(f"classification: {route}", texts[-1])
                 self.assertIn("needs docs", texts[-1])
-                self.assertIn("see the docs", texts[-1])
+                self.assertIn(message, texts[-1])
 
     def test_more_than_one_opened_pull_request_holds_without_the_vetter(self) -> None:
         branches = tuple({"repo": "example", "branch": f"pr1-{i}", "mode": "push",

@@ -1922,10 +1922,14 @@ def main() -> int:
                     # produces; pass it along instead of an empty message so
                     # the operator sees WHY, not just "skip". Skip messages
                     # are never posted to the forge.
-                    emit_review_stdout(
+                    skip = Review(
                         "skip", f"triager: {triage_result.get('reason') or ''}",
-                        label_changes=triage_label_changes,
+                        label_changes=tuple(triage_label_changes),
+                        model=triager.name,
                     )
+                    hold_or_vet(skip)
+                    emit_review_stdout(skip.classification, skip.message,
+                                       label_changes=triage_label_changes)
                     return 0
                 if route == "reply_no_verdict":
                     logger.info(

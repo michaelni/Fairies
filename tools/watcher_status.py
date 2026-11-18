@@ -37,10 +37,11 @@ Every watched open PR is listed with its status: the revision range to
 push, for git range-diff, when the local tip is neither the PR's head
 as fairy last saw it nor a remote-tracking ref of the PR's head branch;
 that it is pushed but fairy has not seen it; that fairy's scan has not
-seen the PR; or fairy's review of the head, as FIX when it found
-moderate or major issues and ok otherwise. The branch is given as the
-refspec to push when the PR's head branch is named differently. On a
-terminal the lines are colored by status.
+seen the PR; or fairy's review of the head, as ok, or when it found
+moderate or major issues as FIX while the session works on them and as
+session stopped once it does not. The branch is given as the refspec
+to push when the PR's head branch is named differently. On a terminal
+the lines are colored by status.
 
 The other sections list the sessions tagged watcher without a running
 watcher, with what the watcher logs say became of it; the sessions a
@@ -52,12 +53,13 @@ A tag is a word in the parentheses of the session name, as in
 "fix foo (watcher)" or "fix foo (PR merged)":
 
     Watched PRs
-      #1234  1a2b3c4d  busy  push 0f9e8d7c6b5a...1a2b3c4d5e6f  fix-foo:ff-fix-foo  /home/me/project/fix-foo
-      #1235  2b3c4d5e  idle  FIX moderate_issues               fix-bar             /home/me/project/fix-bar
-      #1238  5e6f7a8b  idle  ok minor_issues_approve           fix-quux            /home/me/project/fix-quux
-      #1236  3c4d5e6f  idle  pushed, not yet seen by fairy     fix-baz             /home/me/project/fix-baz
-      #1237  4d5e6f7a  idle  no review of this head            fix-qux             /home/me/project/fix-qux
-      #1239  6f7a8b9c  idle  waiting for fairy's scan          fix-new             /home/me/project/fix-new
+      #1234  1a2b3c4d  busy  push 0f9e8d7c6b5a...1a2b3c4d5e6f       fix-foo:ff-fix-foo  /home/me/project/fix-foo
+      #1235  2b3c4d5e  busy  FIX moderate_issues                    fix-bar             /home/me/project/fix-bar
+      #1240  7a8b9c0d  idle  session stopped, major_issues unfixed  fix-old             /home/me/project/fix-old
+      #1238  5e6f7a8b  idle  ok minor_issues_approve                fix-quux            /home/me/project/fix-quux
+      #1236  3c4d5e6f  idle  pushed, not yet seen by fairy          fix-baz             /home/me/project/fix-baz
+      #1237  4d5e6f7a  idle  no review of this head                 fix-qux             /home/me/project/fix-qux
+      #1239  6f7a8b9c  idle  waiting for fairy's scan               fix-new             /home/me/project/fix-new
 
     Sessions tagged watcher without a running watcher
       1a2b3c4d  done  #1234 merged                                             fix foo (watcher)
@@ -91,7 +93,7 @@ import filedb  # noqa: E402
 from llm_review_api import ISSUE_CLASSIFICATIONS  # noqa: E402
 from watch_pr_review import head_branch, send  # noqa: E402
 
-STATUS_COLORS = {"FIX": "\033[1;31m", "push": "\033[33m", "ok": "\033[32m"}
+STATUS_COLORS = {"session": "\033[1;97;41m", "FIX": "\033[1;31m", "push": "\033[33m", "ok": "\033[32m"}
 
 WATCHER_TAG = re.compile(r"\([^)]*\bwatchers?\b[^)]*\)", re.I)
 WATCHING = re.compile(r"watching pr (\d+) in (\S+) for session (\S+),")
@@ -204,6 +206,8 @@ def main() -> None:
     pins = set().union(*map(pins_of, dirs))
     activity = {session["sessionId"]: session.get("status") or session.get("state") or "?"
                 for _, session in sessions}
+    working = {session["sessionId"] for _, session in sessions
+               if session.get("status") == "busy" or session.get("state") in ("working", "blocked")}
     watching, unwatched, unnamed, merged = [], [], [], []
     for watcher in running:
         if not watcher["db_root"]:
@@ -225,7 +229,9 @@ def main() -> None:
                 f"#{watcher['pr']}", watcher["session"][:8], activity.get(watcher["session"], "no session"),
                 "pushed, not yet seen by fairy" if pushed and tip != pr.get("head_sha")
                 else f"push {pr.get('head_sha', '?')[:12]}...{tip[:12]}" if tip != pr.get("head_sha")
-                else f"{'FIX' if verdict in ISSUE_CLASSIFICATIONS else 'ok'} {verdict}" if review
+                else f"ok {verdict}" if review and verdict not in ISSUE_CLASSIFICATIONS
+                else f"FIX {verdict}" if review and watcher["session"] in working
+                else f"session stopped, {verdict} unfixed" if review
                 else "no review of this head",
                 watcher["branch"] if remote == watcher["branch"] else f"{watcher['branch']}:{remote}",
                 watcher["worktree"]))

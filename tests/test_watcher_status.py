@@ -56,7 +56,8 @@ SESSIONS = [("aaaaaaaa", "pushed work (watcher)", "idle"), ("bbbbbbbb", "ahead w
             ("eeeeeeee", "two prs (merged)", "done"), ("ffffffff", "done (PR merged)", "done"),
             ("gggggggg", "dead one (watcher)", "stopped"), ("hhhhhhhh", "nothing (watcher)", "idle"),
             ("iiiiiiii", "review-watcher tool", "done"), ("jjjjjjjj", "unseen pr (watcher)", "idle"),
-            ("kkkkkkkk", "exited (watcher)", "stopped"), ("llllllll", "plain work", "idle")]
+            ("kkkkkkkk", "exited (watcher)", "stopped"), ("llllllll", "plain work", "idle"),
+            ("mmmmmmmm", "fixing (watcher)", "working")]
 RUNNING = {"cccccccc": 101, "llllllll": 102}
 
 
@@ -85,7 +86,7 @@ class WatcherStatusTests(unittest.TestCase):
             db = filedb.Db(Path(tmp) / "db")
             registry = Path(tmp) / "watchers"
             (registry / "log").mkdir(parents=True)
-            for number, state in ((1, "open"), (2, "open"), (3, "merged"), (4, "open"), (5, "open")):
+            for number, state in ((1, "open"), (2, "open"), (3, "merged"), (4, "open"), (5, "open"), (7, "open")):
                 db.push(filedb.ITEM_STATE, "pr", str(number), {
                     "state": state, "head_sha": pushed,
                     "html_url": f"https://forge.example/pulls/{number}"})
@@ -95,8 +96,11 @@ class WatcherStatusTests(unittest.TestCase):
                                               "review": {"classification": "moderate_issues"}})
             db.push("posted", "pr", "1", {"llm_at": "2026-07-18T10:00:00+00:00", "expected_head_sha": pushed,
                                           "review": {"classification": "approve"}})
+            db.push("reviewed", "pr", "7s1", {"llm_at": "2026-07-19T10:00:00+00:00", "expected_head_sha": pushed,
+                                              "review": {"classification": "major_issues"}})
             for number, branch, session in ((1, "pushed", "aaaaaaaa"), (2, "ahead", "bbbbbbbb"),
-                                            (4, "gone", "dddddddd"), (5, "sent", "aaaaaaaa")):
+                                            (4, "gone", "dddddddd"), (5, "sent", "aaaaaaaa"),
+                                            (7, "pushed", "mmmmmmmm")):
                 (registry / f"{number}~{branch}~{session}-full").write_text(json.dumps(
                     {"pr": number, "branch": branch, "worktree": str(repo), "session": f"{session}-full",
                      "db_root": str(db.root)}))
@@ -137,11 +141,12 @@ class WatcherStatusTests(unittest.TestCase):
                                  env={**os.environ, "PATH": f"{fake_bin}:/usr/bin:/bin"}).stdout
             self.assertEqual([re.split("  +", line.strip()) for line in out.splitlines()], [
                 ["Watched PRs"],
-                ["#1", "aaaaaaaa", "idle", "FIX moderate_issues", "pushed", str(repo)],
+                ["#1", "aaaaaaaa", "idle", "session stopped, moderate_issues unfixed", "pushed", str(repo)],
                 ["#2", "bbbbbbbb", "busy", f"push {pushed[:12]}...{unpushed[:12]}", "ahead:ff-ahead", str(repo)],
                 ["#4", "dddddddd", "idle", f"push {pushed[:12]}...missing", "gone", str(repo)],
                 ["#5", "aaaaaaaa", "idle", "pushed, not yet seen by fairy", "sent:ff-sent", str(repo)],
                 ["#6", "jjjjjjjj", "idle", "waiting for fairy's scan", "unseen", str(repo)],
+                ["#7", "mmmmmmmm", "working", "FIX major_issues", "pushed", str(repo)],
                 [""],
                 ["Sessions tagged watcher without a running watcher"],
                 ["gggggggg", "stopped", "#1 open, watcher gone, last log: pr 1: new posts ['comment x']",

@@ -29,9 +29,9 @@
  */
 
 Report on the PR watchers and their sessions, a section each, one
-aligned line per item, each with the session's activity as ``claude
-agents`` reports it (busy, idle, done, stopped, ...) so a branch still
-being worked on is not pushed.
+aligned line per item, each with the session's id, for ``claude attach``,
+and its activity as ``claude agents`` reports it (busy, idle, done,
+stopped, ...) so a branch still being worked on is not pushed.
 
 Every watched open PR is listed with its status: the revision range to
 push, for git range-diff, when the local tip is neither the PR's head
@@ -52,12 +52,12 @@ A tag is a word in the parentheses of the session name, as in
 "fix foo (watcher)" or "fix foo (PR merged)":
 
     Watched PRs
-      #1234  busy  push 0f9e8d7c6b5a...1a2b3c4d5e6f  fix-foo:ff-fix-foo  /home/me/project/fix-foo
-      #1235  idle  FIX moderate_issues               fix-bar             /home/me/project/fix-bar
-      #1238  idle  ok minor_issues_approve           fix-quux            /home/me/project/fix-quux
-      #1236  idle  pushed, not yet seen by fairy     fix-baz             /home/me/project/fix-baz
-      #1237  idle  no review of this head            fix-qux             /home/me/project/fix-qux
-      #1239  idle  waiting for fairy's scan          fix-new             /home/me/project/fix-new
+      #1234  1a2b3c4d  busy  push 0f9e8d7c6b5a...1a2b3c4d5e6f  fix-foo:ff-fix-foo  /home/me/project/fix-foo
+      #1235  2b3c4d5e  idle  FIX moderate_issues               fix-bar             /home/me/project/fix-bar
+      #1238  5e6f7a8b  idle  ok minor_issues_approve           fix-quux            /home/me/project/fix-quux
+      #1236  3c4d5e6f  idle  pushed, not yet seen by fairy     fix-baz             /home/me/project/fix-baz
+      #1237  4d5e6f7a  idle  no review of this head            fix-qux             /home/me/project/fix-qux
+      #1239  6f7a8b9c  idle  waiting for fairy's scan          fix-new             /home/me/project/fix-new
 
     Sessions tagged watcher without a running watcher
       1a2b3c4d  done  #1234 merged                                             fix foo (watcher)
@@ -177,14 +177,14 @@ def head_review(db: filedb.Db, number: str, head: str | None) -> dict | None:
 def section(title: str, rows: list[tuple[str, ...]], color: bool = False) -> str:
     """The rows as a titled block with aligned columns, empty when there
     are none. With ``color``, a row is painted by the first word of its
-    third cell, the status."""
+    fourth cell, the status."""
     if not rows:
         return ""
     widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]))]
     lines = [title]
     for row in rows:
         line = "  " + "  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip()
-        paint = STATUS_COLORS.get(row[2].split()[0]) if color else None
+        paint = STATUS_COLORS.get(row[3].split()[0]) if color else None
         lines.append(f"{paint}{line}\033[0m" if paint else line)
     return "\n".join(lines) + "\n"
 
@@ -207,7 +207,8 @@ def main() -> None:
     watching, unwatched, unnamed, merged = [], [], [], []
     for watcher in running:
         if not watcher["db_root"]:
-            watching.append((f"#{watcher['pr']}", activity.get(watcher["session"], "no session"),
+            watching.append((f"#{watcher['pr']}", watcher["session"][:8],
+                             activity.get(watcher["session"], "no session"),
                              "waiting for fairy's scan", watcher["branch"], watcher["worktree"]))
             continue
         pr = snapshot(watcher["db_root"], str(watcher["pr"]))
@@ -221,7 +222,7 @@ def main() -> None:
         verdict = ((review or {}).get("review") or {}).get("classification")
         if pr.get("state") == "open":
             watching.append((
-                f"#{watcher['pr']}", activity.get(watcher["session"], "no session"),
+                f"#{watcher['pr']}", watcher["session"][:8], activity.get(watcher["session"], "no session"),
                 "pushed, not yet seen by fairy" if pushed and tip != pr.get("head_sha")
                 else f"push {pr.get('head_sha', '?')[:12]}...{tip[:12]}" if tip != pr.get("head_sha")
                 else f"{'FIX' if verdict in ISSUE_CLASSIFICATIONS else 'ok'} {verdict}" if review

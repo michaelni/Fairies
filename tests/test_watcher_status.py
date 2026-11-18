@@ -137,11 +137,11 @@ class WatcherStatusTests(unittest.TestCase):
                                  env={**os.environ, "PATH": f"{fake_bin}:/usr/bin:/bin"}).stdout
             self.assertEqual([re.split("  +", line.strip()) for line in out.splitlines()], [
                 ["Watched PRs"],
-                ["#1", "idle", "FIX moderate_issues", "pushed", str(repo)],
-                ["#2", "busy", f"push {pushed[:12]}...{unpushed[:12]}", "ahead:ff-ahead", str(repo)],
-                ["#4", "idle", f"push {pushed[:12]}...missing", "gone", str(repo)],
-                ["#5", "idle", "pushed, not yet seen by fairy", "sent:ff-sent", str(repo)],
-                ["#6", "idle", "waiting for fairy's scan", "unseen", str(repo)],
+                ["#1", "aaaaaaaa", "idle", "FIX moderate_issues", "pushed", str(repo)],
+                ["#2", "bbbbbbbb", "busy", f"push {pushed[:12]}...{unpushed[:12]}", "ahead:ff-ahead", str(repo)],
+                ["#4", "dddddddd", "idle", f"push {pushed[:12]}...missing", "gone", str(repo)],
+                ["#5", "aaaaaaaa", "idle", "pushed, not yet seen by fairy", "sent:ff-sent", str(repo)],
+                ["#6", "jjjjjjjj", "idle", "waiting for fairy's scan", "unseen", str(repo)],
                 [""],
                 ["Sessions tagged watcher without a running watcher"],
                 ["gggggggg", "stopped", "#1 open, watcher gone, last log: pr 1: new posts ['comment x']",

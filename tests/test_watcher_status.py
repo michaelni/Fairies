@@ -130,7 +130,8 @@ class WatcherStatusTests(unittest.TestCase):
                 (config_dir / "sessions" / f"{pid}.json").write_text(json.dumps(
                     {"sessionId": f"{short}-full", "messagingSocketPath": str(Path(tmp) / f"{pid}.sock")}))
             listing = json.dumps([{"sessionId": f"{short}-full", "name": name, "pid": RUNNING.get(short),
-                                   **({"status": doing} if doing in ("busy", "idle") else {"state": doing})}
+                                   **({"status": doing} if doing in ("busy", "idle")
+                                      else {"status": "idle", "state": doing})}
                                   for short, name, doing in SESSIONS])
             (fake_bin / "claude").write_text(f"#!/bin/sh\ncat <<'EOF'\n{listing}\nEOF\n")
             (fake_bin / "claude").chmod(0o755)

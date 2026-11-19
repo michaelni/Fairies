@@ -64,6 +64,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import httpx  # noqa: E402
 from openai import APIConnectionError, BadRequestError, RateLimitError  # noqa: E402
+from openai.types.responses import ResponseError  # noqa: E402
 
 import fairy  # noqa: E402
 import openai_common  # noqa: E402
@@ -176,6 +177,22 @@ class BackgroundResponseTests(unittest.TestCase):
                 client, {"model": "gpt-x", "background": True}, what="test", verbose=False))
         self.assertEqual([mock.call("resp_1")] * 3, client.responses.retrieve.call_args_list)
         cancel_of(client).assert_not_called()
+
+    def test_tool_round_that_failed_with_a_server_error_is_requested_again(
+            self, sleep: mock.Mock) -> None:
+        failed = final_response("resp_1")
+        failed.status = "failed"
+        failed.error = ResponseError.model_construct(
+            code="server_error", message="An error occurred while processing your request.")
+        for sent, background, answers in (
+                (2, True, [failed, final_response("resp_2")]),
+                (1 + openai_common.DEFAULT_TRANSIENT_API_RETRIES, True, [failed] * 9),
+                (1, False, [failed])):
+            with self.subTest(sent=sent, background=background):
+                client = mock.Mock()
+                client.responses.create.side_effect = answers
+                run_tool_rounds(client, {"model": "gpt-x", "background": background})
+                self.assertEqual(sent, client.responses.create.call_count)
 
     def test_cancelled_review_cancels_its_background_response(self, sleep: mock.Mock) -> None:
         client = mock.Mock()

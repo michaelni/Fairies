@@ -69,6 +69,7 @@ from llm_review_api import (
     SchemaError,
 )
 from openai_common import (
+    DEFAULT_TRANSIENT_API_RETRIES,
     InputContentItem,
     JsonObject,
     ResponseKwargs,
@@ -422,20 +423,28 @@ def run_responses_resolving_podman_shell(
     intermediate rounds are where the function calls and their outputs
     live, and each is a separately billed request. All rounds append to
     the same conversation file.
+
+    A background response that failed with a server error is requested
+    again, ``DEFAULT_TRANSIENT_API_RETRIES`` times at most.
     """
     conv_path: str | None = None
 
     def create_and_dump(kwargs: ResponseKwargs, what_label: str) -> object:
         nonlocal conv_path
-        abort_if_cancelled()
-        with concurrency.slot("openai"):
-            resp = create_response(client, kwargs, what=what_label, verbose=verbose)
-        if debug_dir:
-            conv_path = dump_response_debug_artifacts(
-                resp, kwargs, wrapper_request=wrapper_request,
-                debug_dir=debug_dir, verbose=verbose, conversation=conv_path,
-            ) or conv_path
-        return resp
+        for server_error_retries in range(DEFAULT_TRANSIENT_API_RETRIES, -1, -1):
+            abort_if_cancelled()
+            with concurrency.slot("openai"):
+                resp = create_response(client, kwargs, what=what_label, verbose=verbose)
+            if debug_dir:
+                conv_path = dump_response_debug_artifacts(
+                    resp, kwargs, wrapper_request=wrapper_request,
+                    debug_dir=debug_dir, verbose=verbose, conversation=conv_path,
+                ) or conv_path
+            if not (server_error_retries and kwargs.get("background") and resp.status == "failed"
+                    and resp.error is not None and resp.error.code == "server_error"):
+                return resp
+            logger.warning("%s: background response %s failed (%s), requesting it again",
+                           what_label, resp.id, resp.error.message)
 
     response = create_and_dump(initial_kwargs, what)
     previous_kwargs = initial_kwargs

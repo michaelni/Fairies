@@ -83,10 +83,12 @@ class WatcherStatusTests(unittest.TestCase):
             _git(repo, "branch", "ff-ahead")
             _git(repo, "branch", "ff-sent")
             _git(repo, "update-ref", "refs/remotes/fork/ff-sent", unpushed)
+            _git(repo, "worktree", "add", "--quiet", "-b", "elsewhere", str(Path(tmp) / "other"))
             db = filedb.Db(Path(tmp) / "db")
             registry = Path(tmp) / "watchers"
             (registry / "log").mkdir(parents=True)
-            for number, state in ((1, "open"), (2, "open"), (3, "merged"), (4, "open"), (5, "open"), (7, "open")):
+            for number, state in ((1, "open"), (2, "open"), (3, "merged"), (4, "open"), (5, "open"), (7, "open"),
+                                  (8, "open")):
                 db.push(filedb.ITEM_STATE, "pr", str(number), {
                     "state": state, "head_sha": pushed,
                     "html_url": f"https://forge.example/pulls/{number}"})
@@ -100,7 +102,7 @@ class WatcherStatusTests(unittest.TestCase):
                                               "review": {"classification": "major_issues"}})
             for number, branch, session in ((1, "pushed", "aaaaaaaa"), (2, "ahead", "bbbbbbbb"),
                                             (4, "gone", "dddddddd"), (5, "sent", "aaaaaaaa"),
-                                            (7, "pushed", "mmmmmmmm")):
+                                            (7, "pushed", "mmmmmmmm"), (8, "elsewhere", "mmmmmmmm")):
                 (registry / f"{number}~{branch}~{session}-full").write_text(json.dumps(
                     {"pr": number, "branch": branch, "worktree": str(repo), "session": f"{session}-full",
                      "db_root": str(db.root)}))
@@ -149,6 +151,8 @@ class WatcherStatusTests(unittest.TestCase):
                 ["#5", "aaaaaaaa", "idle", "pushed, not yet seen by fairy", "ff-sent", str(repo)],
                 ["#6", "jjjjjjjj", "idle", "waiting for fairy's scan", "unseen", str(repo)],
                 ["#7", "mmmmmmmm", "working", "FIX major_issues", "pushed", str(repo)],
+                ["#8", "mmmmmmmm", "working", f"blocked: elsewhere is checked out in {Path(tmp) / 'other'}",
+                 "elsewhere", str(repo)],
                 [""],
                 ["Sessions tagged watcher without a running watcher"],
                 ["session id", "session state", "watched PRs", "session name"],

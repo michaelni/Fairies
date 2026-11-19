@@ -34,7 +34,9 @@ and its activity as ``claude agents`` reports it: busy, else its state
 (working, blocked, done, stopped, ...), so a branch still being worked
 on is not pushed.
 
-Every watched open PR is listed with its status: the revision range to
+Every watched open PR is listed with its status: that it is blocked
+because its local branch is checked out in another worktree than the
+session's, where the session cannot change it; the revision range to
 push, for git range-diff, when the local tip is neither the PR's head
 as fairy last saw it nor a remote-tracking ref of the PR's head branch;
 that it is pushed but fairy has not seen it; that fairy's scan has not
@@ -53,14 +55,15 @@ A tag is a word in the parentheses of the session name, as in
 "fix foo (watcher)" or "fix foo (PR merged)":
 
     Watched PRs
-      PR     session id  session state  PR review state                        local branch  worktree
-      #1234  1a2b3c4d    busy           push 0f9e8d7c6b5a...1a2b3c4d5e6f       fix-foo       /work/fix-foo
-      #1235  2b3c4d5e    busy           FIX moderate_issues                    fix-bar       /work/fix-bar
-      #1240  7a8b9c0d    done           session stopped, major_issues unfixed  fix-old       /work/fix-old
-      #1238  5e6f7a8b    done           ok minor_issues_approve                fix-quux      /work/fix-quux
-      #1236  3c4d5e6f    done           pushed, not yet seen by fairy          fix-baz       /work/fix-baz
-      #1237  4d5e6f7a    done           no review of this head                 fix-qux       /work/fix-qux
-      #1239  6f7a8b9c    done           waiting for fairy's scan               fix-new       /work/fix-new
+      PR     session id  session state  PR review state                          local branch  worktree
+      #1242  9c0d1e2f    done           blocked: fix-co is checked out in /main  fix-co        /work/fix-co
+      #1234  1a2b3c4d    busy           push 0f9e8d7c6b5a...1a2b3c4d5e6f         fix-foo       /work/fix-foo
+      #1235  2b3c4d5e    busy           FIX moderate_issues                      fix-bar       /work/fix-bar
+      #1240  7a8b9c0d    done           session stopped, major_issues unfixed    fix-old       /work/fix-old
+      #1238  5e6f7a8b    done           ok minor_issues_approve                  fix-quux      /work/fix-quux
+      #1236  3c4d5e6f    done           pushed, not yet seen by fairy            fix-baz       /work/fix-baz
+      #1237  4d5e6f7a    done           no review of this head                   fix-qux       /work/fix-qux
+      #1239  6f7a8b9c    done           waiting for fairy's scan                 fix-new       /work/fix-new
 
     Sessions tagged watcher without a running watcher
       session id  session state  watched PRs                                             session name
@@ -97,7 +100,8 @@ import filedb  # noqa: E402
 from llm_review_api import ISSUE_CLASSIFICATIONS  # noqa: E402
 from watch_pr_review import head_branch, send  # noqa: E402
 
-STATUS_COLORS = {"session": "\033[1;97;41m", "FIX": "\033[1;31m", "push": "\033[33m", "ok": "\033[32m"}
+STATUS_COLORS = {"blocked:": "\033[1;97;41m", "session": "\033[1;97;41m", "FIX": "\033[1;31m",
+                 "push": "\033[33m", "ok": "\033[32m"}
 
 WATCHER_TAG = re.compile(r"\([^)]*\bwatchers?\b[^)]*\)", re.I)
 WATCHING = re.compile(r"watching pr (\d+) in (\S+) for session (\S+),")
@@ -226,12 +230,15 @@ def main() -> None:
         tip = local.stdout.strip() or local.stderr.strip() or "missing"
         pushed = subprocess.run(["git", "-C", watcher["worktree"], "for-each-ref", "--points-at", tip,
                                  f"refs/remotes/*/{branch}"], capture_output=True, text=True).stdout
+        checkout = subprocess.run(["git", "-C", watcher["worktree"], "for-each-ref", "--format=%(worktreepath)",
+                                   "refs/heads/" + branch], capture_output=True, text=True).stdout.strip()
         review = head_review(filedb.Db(Path(watcher["db_root"])), str(watcher["pr"]), pr.get("head_sha"))
         verdict = ((review or {}).get("review") or {}).get("classification")
         if pr.get("state") == "open":
             watching.append((
                 f"#{watcher['pr']}", watcher["session"][:8], activity.get(watcher["session"], "no session"),
-                "pushed, not yet seen by fairy" if pushed and tip != pr.get("head_sha")
+                f"blocked: {branch} is checked out in {checkout}" if checkout not in ("", watcher["worktree"])
+                else "pushed, not yet seen by fairy" if pushed and tip != pr.get("head_sha")
                 else f"push {pr.get('head_sha', '?')[:12]}...{tip[:12]}" if tip != pr.get("head_sha")
                 else f"ok {verdict}" if review and verdict not in ISSUE_CLASSIFICATIONS
                 else f"FIX {verdict}" if review and watcher["session"] in working

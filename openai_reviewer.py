@@ -41,6 +41,7 @@ and any other provider's code (``anthropic_reviewer``).
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
 import json
@@ -48,7 +49,7 @@ import logging
 import re
 import socket
 import time
-from typing import Callable, Sequence
+from typing import Callable, Iterator, Sequence
 import uuid
 
 import httpx
@@ -835,11 +836,23 @@ class OpenAIReviewer(Reviewer):
         self.name = f"openai:{self.model}"
 
     def run(self, ctx: ReviewContext) -> dict[str, object]:
-        with ctx.pass_shells() as shells:
-            return self._run(ctx, shells)
+        with ctx.pass_shells() as shells, self._background_options() as background_options:
+            return self._run(ctx, shells, background_options)
+
+    @contextmanager
+    def _background_options(self) -> Iterator[JsonObject | None]:
+        completion_window = BACKGROUND_COMPLETION_WINDOWS.get(self.service_tier)
+        if completion_window is None:
+            yield None
+            return
+        with concurrency.PooledId(
+                f"openai-continuation.{self.model}.{completion_window}") as continuation_id:
+            yield {"completion_window": completion_window,
+                   "continuation_id": continuation_id.value}
 
     def _run(self, ctx: ReviewContext,
-             shells: dict[str, podman_host.ContainerShellSession]) -> dict[str, object]:
+             shells: dict[str, podman_host.ContainerShellSession],
+             background_options: JsonObject | None) -> dict[str, object]:
         args = self.args
         res = self.res
         client = res.client
@@ -914,13 +927,10 @@ class OpenAIReviewer(Reviewer):
             response_kwargs["reasoning"] = reasoning
         if args.max_tool_calls is not None:
             response_kwargs["max_tool_calls"] = args.max_tool_calls
-        completion_window = BACKGROUND_COMPLETION_WINDOWS.get(self.service_tier)
-        if completion_window is not None:
+        if background_options is not None:
             response_kwargs.update(
                 service_tier="default", background=True,
-                extra_body={"background_options": {
-                    "completion_window": completion_window,
-                    "continuation_id": uuid.uuid4().hex}})
+                extra_body={"background_options": background_options})
         elif self.service_tier is not None:
             response_kwargs["service_tier"] = self.service_tier
         pck = prompt_cache_key_for(self.role.name, ctx.request)

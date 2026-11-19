@@ -30,7 +30,8 @@
 Cross-process concurrency limits, one counting semaphore per provider.
 
 What belongs here: capping how many network calls every fairy process on
-the machine has in flight against one provider at a time.
+the machine has in flight against one provider at a time, and handing out
+ids that at most one caller on the machine holds at a time.
 
 What does NOT belong: how many worker processes an operator starts
 and any provider-specific knowledge.
@@ -46,12 +47,14 @@ import random
 import re
 import threading
 import time
+import uuid
 from pathlib import Path
-from typing import IO, Callable, Iterable, Iterator
+from typing import IO, Callable, Iterable, Iterator, Sequence
+from urllib.parse import quote
 
 from common import default_cache_path
 
-__all__ = ["configure", "on_first_slot", "parse_limit", "slot"]
+__all__ = ["PooledId", "configure", "on_first_slot", "parse_limit", "slot"]
 
 logger = logging.getLogger(__name__)
 
@@ -96,9 +99,13 @@ def _slot_held() -> None:
         callback()
 
 
-def _try_lock(path: Path) -> IO[str] | None:
-    """The locked ``path``, None while another holder has it."""
-    handle = open(path, "a")
+def _try_lock(path: Path, mode: str = "a") -> IO[str] | None:
+    """The locked ``path`` opened in ``mode``, None while another holder
+    has it or when it does not exist."""
+    try:
+        handle = open(path, mode)
+    except FileNotFoundError:
+        return None
     try:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -108,6 +115,45 @@ def _try_lock(path: Path) -> IO[str] | None:
         handle.close()
         raise
     return handle
+
+
+class PooledId:
+    """Context manager holding an id of ``pool`` that no other thread or
+    process holds.
+
+    value:      the id; one that was held before is preferred over a new one
+    replace():  give the id up for good and hold a new one, returns it
+    """
+
+    def __init__(self, pool: str) -> None:
+        self._prefix = f"{quote(pool, safe='')}.id."
+
+    def __enter__(self) -> PooledId:
+        self._lock_dir = default_cache_path("locks")
+        self._lock_dir.mkdir(parents=True, exist_ok=True)
+        self._hold(sorted(self._lock_dir.glob(f"{self._prefix}*")))
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self._handle.close()
+
+    def _hold(self, held_before: Sequence[Path]) -> None:
+        while True:
+            for path, mode in (*((path, "r") for path in held_before),
+                               (self._lock_dir / (self._prefix + uuid.uuid4().hex), "a")):
+                handle = _try_lock(path, mode)
+                if handle is not None:
+                    self._handle, self._path = handle, path
+                    self.value = path.name.rpartition(".")[2]
+                    logger.debug("holding %s", path.name)
+                    return
+
+    def replace(self) -> str:
+        logger.warning("giving up %s", self._path.name)
+        self._path.unlink(missing_ok=True)
+        self._handle.close()
+        self._hold(())
+        return self.value
 
 
 @contextmanager

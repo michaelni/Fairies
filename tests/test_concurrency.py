@@ -30,6 +30,7 @@
 concurrency: slot limits hold across real processes."""
 
 import argparse
+import contextlib
 import json
 import subprocess
 import sys
@@ -160,6 +161,29 @@ class SlotTest(unittest.TestCase):
         self.assertLessEqual(_max_overlap(intervals), limit)
         # must not pass on mere serialization
         self.assertGreater(_max_overlap(intervals), 1)
+
+
+class PooledIdTest(unittest.TestCase):
+    def held(self, *pools: str) -> list[str]:
+        with contextlib.ExitStack() as stack:
+            return [stack.enter_context(concurrency.PooledId(pool)).value for pool in pools]
+
+    def test_an_id_is_reused_but_never_held_twice(self):
+        with tempfile.TemporaryDirectory() as lock_root, mock.patch.object(
+                concurrency, "default_cache_path", lambda name: Path(lock_root) / name):
+            first, second = self.held("vendor/pool", "vendor/pool")
+            self.assertNotEqual(first, second)
+            self.assertNotIn(self.held("other pool")[0], (first, second))
+            self.assertEqual({first, second}, set(self.held("vendor/pool", "vendor/pool")))
+
+    def test_a_replaced_id_is_not_handed_out_again(self):
+        with tempfile.TemporaryDirectory() as lock_root, mock.patch.object(
+                concurrency, "default_cache_path", lambda name: Path(lock_root) / name):
+            with concurrency.PooledId("pool") as pooled:
+                given_up = pooled.value
+                replacement = pooled.replace()
+            self.assertNotEqual(given_up, replacement)
+            self.assertEqual([replacement], self.held("pool"))
 
 
 if __name__ == "__main__":

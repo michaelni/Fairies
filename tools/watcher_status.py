@@ -28,8 +28,8 @@
  * licensing of the file under the GNU General Public License version 2.
  */
 
-Report on the PR watchers and their sessions, a section each, one
-aligned line per item, each with the session's id, for ``claude attach``,
+Report on the PR watchers and their sessions, a section each, with a
+line naming the columns and one aligned line per item, each with the session's id, for ``claude attach``,
 and its activity as ``claude agents`` reports it (busy, idle, done,
 stopped, ...) so a branch still being worked on is not pushed.
 
@@ -53,24 +53,28 @@ A tag is a word in the parentheses of the session name, as in
 "fix foo (watcher)" or "fix foo (PR merged)":
 
     Watched PRs
-      #1234  1a2b3c4d  busy  push 0f9e8d7c6b5a...1a2b3c4d5e6f       fix-foo:ff-fix-foo  /home/me/project/fix-foo
-      #1235  2b3c4d5e  busy  FIX moderate_issues                    fix-bar             /home/me/project/fix-bar
-      #1240  7a8b9c0d  idle  session stopped, major_issues unfixed  fix-old             /home/me/project/fix-old
-      #1238  5e6f7a8b  idle  ok minor_issues_approve                fix-quux            /home/me/project/fix-quux
-      #1236  3c4d5e6f  idle  pushed, not yet seen by fairy          fix-baz             /home/me/project/fix-baz
-      #1237  4d5e6f7a  idle  no review of this head                 fix-qux             /home/me/project/fix-qux
-      #1239  6f7a8b9c  idle  waiting for fairy's scan               fix-new             /home/me/project/fix-new
+      PR     session id  session state  PR review state                        local branch        worktree
+      #1234  1a2b3c4d    busy           push 0f9e8d7c6b5a...1a2b3c4d5e6f       fix-foo:ff-fix-foo  /work/fix-foo
+      #1235  2b3c4d5e    busy           FIX moderate_issues                    fix-bar             /work/fix-bar
+      #1240  7a8b9c0d    idle           session stopped, major_issues unfixed  fix-old             /work/fix-old
+      #1238  5e6f7a8b    idle           ok minor_issues_approve                fix-quux            /work/fix-quux
+      #1236  3c4d5e6f    idle           pushed, not yet seen by fairy          fix-baz             /work/fix-baz
+      #1237  4d5e6f7a    idle           no review of this head                 fix-qux             /work/fix-qux
+      #1239  6f7a8b9c    idle           waiting for fairy's scan               fix-new             /work/fix-new
 
     Sessions tagged watcher without a running watcher
-      1a2b3c4d  done  #1234 merged                                             fix foo (watcher)
-      2b3c4d5e  idle  #1235 open, watcher gone, last log: pr 1235: new posts  fix bar (watcher)
-      3c4d5e6f  idle  no watcher log mentions this session                     fix baz (watcher)
+      session id  session state  watched PRs                                             session name
+      1a2b3c4d    done           #1234 merged                                            fix foo (watcher)
+      2b3c4d5e    idle           #1235 open, watcher gone, last log: pr 1235: new posts  fix bar (watcher)
+      3c4d5e6f    idle           no watcher log mentions this session                    fix baz (watcher)
 
     Sessions with a running watcher but not tagged watcher
-      1a2b3c4d  idle  #1234  fix foo
+      session id  session state  watched PR  session name
+      1a2b3c4d    idle           #1234       fix foo
 
     Sessions of merged PRs
-      1a2b3c4d  stopped  #1234  pinned, not tagged merged  fix foo (watcher)
+      session id  session state  merged PRs  session fault              session name
+      1a2b3c4d    stopped        #1234       pinned, not tagged merged  fix foo (watcher)
 
 The sessions are those of ``claude agents --json --all`` in every Claude
 Code configuration directory, $CLAUDE_CONFIG_DIR and each ~/.claude*
@@ -176,15 +180,15 @@ def head_review(db: filedb.Db, number: str, head: str | None) -> dict | None:
                key=lambda ticket: ticket["llm_at"], default=None)
 
 
-def section(title: str, rows: list[tuple[str, ...]], color: bool = False) -> str:
-    """The rows as a titled block with aligned columns, empty when there
-    are none. With ``color``, a row is painted by the first word of its
-    fourth cell, the status."""
+def section(title: str, columns: tuple[str, ...], rows: list[tuple[str, ...]], color: bool = False) -> str:
+    """The rows as a titled block with aligned columns below a line
+    naming the ``columns``, empty when there are none. With ``color``,
+    a row is painted by the first word of its fourth cell, the status."""
     if not rows:
         return ""
-    widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]))]
+    widths = [max(map(len, cells)) for cells in zip(columns, *rows)]
     lines = [title]
-    for row in rows:
+    for row in (columns, *rows):
         line = "  " + "  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip()
         paint = STATUS_COLORS.get(row[3].split()[0]) if color else None
         lines.append(f"{paint}{line}\033[0m" if paint else line)
@@ -255,10 +259,15 @@ def main() -> None:
         if not tagged(name, "watcher") and session["sessionId"] in attached:
             unnamed.append((short, doing, f"#{attached[session['sessionId']]}", name))
     print("\n".join(filter(None, (
-        section("Watched PRs", watching, color=sys.stdout.isatty() and not os.environ.get("NO_COLOR")),
-        section("Sessions tagged watcher without a running watcher", unwatched),
-        section("Sessions with a running watcher but not tagged watcher", unnamed),
-        section("Sessions of merged PRs", merged)))), end="")
+        section("Watched PRs",
+                ("PR", "session id", "session state", "PR review state", "local branch", "worktree"),
+                watching, color=sys.stdout.isatty() and not os.environ.get("NO_COLOR")),
+        section("Sessions tagged watcher without a running watcher",
+                ("session id", "session state", "watched PRs", "session name"), unwatched),
+        section("Sessions with a running watcher but not tagged watcher",
+                ("session id", "session state", "watched PR", "session name"), unnamed),
+        section("Sessions of merged PRs",
+                ("session id", "session state", "merged PRs", "session fault", "session name"), merged)))), end="")
 
 
 if __name__ == "__main__":

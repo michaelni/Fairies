@@ -141,6 +141,7 @@ class WatcherStatusTests(unittest.TestCase):
                                  env={**os.environ, "PATH": f"{fake_bin}:/usr/bin:/bin"}).stdout
             self.assertEqual([re.split("  +", line.strip()) for line in out.splitlines()], [
                 ["Watched PRs"],
+                ["PR", "session id", "session state", "PR review state", "local branch", "worktree"],
                 ["#1", "aaaaaaaa", "idle", "session stopped, moderate_issues unfixed", "pushed", str(repo)],
                 ["#2", "bbbbbbbb", "busy", f"push {pushed[:12]}...{unpushed[:12]}", "ahead:ff-ahead", str(repo)],
                 ["#4", "dddddddd", "idle", f"push {pushed[:12]}...missing", "gone", str(repo)],
@@ -149,15 +150,18 @@ class WatcherStatusTests(unittest.TestCase):
                 ["#7", "mmmmmmmm", "working", "FIX major_issues", "pushed", str(repo)],
                 [""],
                 ["Sessions tagged watcher without a running watcher"],
+                ["session id", "session state", "watched PRs", "session name"],
                 ["gggggggg", "stopped", "#1 open, watcher gone, last log: pr 1: new posts ['comment x']",
                  "dead one (watcher)"],
                 ["hhhhhhhh", "idle", "no watcher log mentions this session", "nothing (watcher)"],
                 ["kkkkkkkk", "stopped", "#3 merged", "exited (watcher)"],
                 [""],
                 ["Sessions with a running watcher but not tagged watcher"],
+                ["session id", "session state", "watched PR", "session name"],
                 ["bbbbbbbb", "busy", "#2", "ahead work"],
                 [""],
                 ["Sessions of merged PRs"],
+                ["session id", "session state", "merged PRs", "session fault", "session name"],
                 ["cccccccc", "done", "#3", "pinned", "old thing (merged)"],
                 ["kkkkkkkk", "stopped", "#3", "not tagged merged", "exited (watcher)"],
             ])

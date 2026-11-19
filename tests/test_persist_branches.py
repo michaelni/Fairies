@@ -1410,7 +1410,7 @@ class OpenAIPersistBranchesTests(unittest.TestCase):
 
         def shell_loop(client, *, shells, open_shell, **kwargs):
             shells["x86_64"], _ = open_shell("x86_64")
-            return {}
+            return mock.Mock(status="completed")
 
         payload = json.dumps({
             "classification": "minor_issues_approve", "message": "LLM review",

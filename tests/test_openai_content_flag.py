@@ -46,6 +46,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import httpx  # noqa: E402
 import openai  # noqa: E402
+from openai.types.responses import ResponseError  # noqa: E402
 
 import llm_prompt  # noqa: E402
 import llm_review_api  # noqa: E402
@@ -62,7 +63,7 @@ def bad_request(code: str) -> openai.BadRequestError:
 
 
 class ContentFlagTests(unittest.TestCase):
-    def run_reviewer_with(self, exc: Exception) -> None:
+    def run_reviewer_with(self, outcome: object) -> None:
         resources = openai_reviewer.OpenAIResources(
             client=None, tools=[], include=[], patch_file_id=None,
             vector_store_ids=[], uploaded_file_ids=[], debug_dir_specified=False)
@@ -86,7 +87,7 @@ class ContentFlagTests(unittest.TestCase):
             open_shell=lambda label: (object(), ""),
             close_shells=lambda sessions: None)
         with mock.patch.object(openai_reviewer, "run_responses_resolving_podman_shell",
-                               side_effect=exc):
+                               side_effect=[outcome]):
             reviewer.run(ctx)
 
     def test_content_flag_codes_switch_to_the_fallback(self) -> None:
@@ -95,6 +96,20 @@ class ContentFlagTests(unittest.TestCase):
                 with self.assertRaises(llm_review_api.ProviderContentFlagged) as caught:
                     self.run_reviewer_with(bad_request(code))
                 self.assertIn(code, str(caught.exception))
+
+    def test_failed_response_is_a_turn_failure_flagged_by_its_code(self) -> None:
+        for code, turn_failure in (
+                (*((code, llm_review_api.ProviderContentFlagged)
+                   for code in openai_reviewer.CONTENT_FLAG_ERROR_CODES),
+                 ("server_error", llm_review_api.ProviderTurnFailed),
+                 (None, llm_review_api.ProviderTurnFailed))):
+            with self.subTest(code=code):
+                failed = mock.Mock(status="failed", error=code and ResponseError.model_construct(
+                    code=code, message="An error occurred while processing your request."))
+                with self.assertRaises(llm_review_api.ProviderTurnFailed) as caught:
+                    self.run_reviewer_with(failed)
+                self.assertIs(turn_failure, type(caught.exception))
+                self.assertIn(str(code), str(caught.exception))
 
     def test_other_bad_requests_propagate(self) -> None:
         with self.assertRaises(openai.BadRequestError):

@@ -63,6 +63,7 @@ from llm_review_api import (
     EXIT_BAD_MODEL_OUTPUT,
     BadModelOutput,
     ProviderContentFlagged,
+    ProviderTurnFailed,
     ReviewContext,
     Reviewer,
     RoleSpec,
@@ -1000,6 +1001,12 @@ class OpenAIReviewer(Reviewer):
                 debug_dir=args.debug_response_dir,
                 verbose=args.verbose,
             )
+
+        if response.status == "failed":
+            error_code = response.error.code if response.error is not None else None
+            turn_failure = (ProviderContentFlagged if error_code in CONTENT_FLAG_ERROR_CODES
+                            else ProviderTurnFailed)
+            raise turn_failure(f"{self.name}: response failed: {response.error}")
 
         annotations = extract_response_annotations(response)
         file_citation_metadata = extract_response_file_citation_metadata(response)

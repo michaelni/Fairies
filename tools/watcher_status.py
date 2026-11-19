@@ -42,8 +42,11 @@ as fairy last saw it nor a remote-tracking ref of the PR's head branch;
 that it is pushed but fairy has not seen it; that fairy's scan has not
 seen the PR; or fairy's review of the head, as ok, or when it found
 moderate or major issues as FIX while the session works on them and as
-session stopped once it does not. The local branch is the one named
-as the PR's head branch. On a terminal the lines are colored by status.
+session stopped once it does not. The watcher's code is current when
+the watcher started from the commit this tool runs from, else old with
+the commit it started from, -dirty when that had uncommitted changes.
+The local branch is the one named as the PR's head branch. On a
+terminal the lines are colored by status.
 
 The other sections list the sessions tagged watcher without a running
 watcher, with what the watcher logs say became of it; the sessions a
@@ -55,15 +58,15 @@ A tag is a word in the parentheses of the session name, as in
 "fix foo (watcher)" or "fix foo (PR merged)":
 
     Watched PRs
-      PR     session id  session state  PR review state                          local branch  worktree
-      #1242  9c0d1e2f    done           blocked: fix-co is checked out in /main  fix-co        /work/fix-co
-      #1234  1a2b3c4d    busy           push 0f9e8d7c6b5a...1a2b3c4d5e6f         fix-foo       /work/fix-foo
-      #1235  2b3c4d5e    busy           FIX moderate_issues                      fix-bar       /work/fix-bar
-      #1240  7a8b9c0d    done           session stopped, major_issues unfixed    fix-old       /work/fix-old
-      #1238  5e6f7a8b    done           ok minor_issues_approve                  fix-quux      /work/fix-quux
-      #1236  3c4d5e6f    done           pushed, not yet seen by fairy            fix-baz       /work/fix-baz
-      #1237  4d5e6f7a    done           no review of this head                   fix-qux       /work/fix-qux
-      #1239  6f7a8b9c    done           waiting for fairy's scan                 fix-new       /work/fix-new
+      PR     session id  session state  PR review state                        watcher code  local branch  worktree
+      #1242  9c0d1e2f    done           blocked: co is checked out in /main    current       co            /wt/co
+      #1234  1a2b3c4d    busy           push 0f9e8d7c6b5a...1a2b3c4d5e6f       current       foo           /wt/foo
+      #1235  2b3c4d5e    busy           FIX moderate_issues                    old 30a71c6c  bar           /wt/bar
+      #1240  7a8b9c0d    done           session stopped, major_issues unfixed  current       zed           /wt/zed
+      #1238  5e6f7a8b    done           ok minor_issues_approve                current       quux          /wt/quux
+      #1236  3c4d5e6f    done           pushed, not yet seen by fairy          current       baz           /wt/baz
+      #1237  4d5e6f7a    done           no review of this head                 current       qux           /wt/qux
+      #1239  6f7a8b9c    done           waiting for fairy's scan               current       new           /wt/new
 
     Sessions tagged watcher without a running watcher
       session id  session state  watched PRs                                             session name
@@ -98,7 +101,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import filedb  # noqa: E402
 from llm_review_api import ISSUE_CLASSIFICATIONS  # noqa: E402
-from watch_pr_review import head_branch, send  # noqa: E402
+from watch_pr_review import COMMIT, head_branch, send  # noqa: E402
 
 STATUS_COLORS = {"blocked:": "\033[1;97;41m", "session": "\033[1;97;41m", "FIX": "\033[1;31m",
                  "push": "\033[33m", "ok": "\033[32m"}
@@ -210,6 +213,9 @@ def main() -> None:
     args = ap.parse_args()
     dirs = args.config_dir or config_dirs()
     running = [json.loads(entry.read_text()) for entry in sorted(args.registry.glob("*~*"))]
+    for watcher in running:
+        watcher["code"] = "current" if watcher.get("commit") == COMMIT \
+            else f"old {watcher.get('commit', '')}".rstrip()
     sessions = [(config_dir, session) for config_dir in dirs for session in sessions_of(config_dir)]
     pins = set().union(*map(pins_of, dirs))
     activity = {session["sessionId"]: "busy" if session.get("status") == "busy"
@@ -221,7 +227,8 @@ def main() -> None:
         if not watcher["db_root"]:
             watching.append((f"#{watcher['pr']}", watcher["session"][:8],
                              activity.get(watcher["session"], "no session"),
-                             "waiting for fairy's scan", watcher["branch"] or "", watcher["worktree"]))
+                             "waiting for fairy's scan", watcher["code"], watcher["branch"] or "",
+                             watcher["worktree"]))
             continue
         pr = snapshot(watcher["db_root"], str(watcher["pr"]))
         branch = head_branch(filedb.Db(Path(watcher["db_root"])), str(watcher["pr"])) or watcher["branch"]
@@ -243,8 +250,7 @@ def main() -> None:
                 else f"ok {verdict}" if review and verdict not in ISSUE_CLASSIFICATIONS
                 else f"FIX {verdict}" if review and watcher["session"] in working
                 else f"session stopped, {verdict} unfixed" if review
-                else "no review of this head",
-                branch, watcher["worktree"]))
+                else "no review of this head", watcher["code"], branch, watcher["worktree"]))
     attached = {watcher["session"]: watcher["pr"] for watcher in running}
     history = watched_prs(args.registry)
     for config_dir, session in sessions:
@@ -266,7 +272,8 @@ def main() -> None:
             unnamed.append((short, doing, f"#{attached[session['sessionId']]}", name))
     print("\n".join(filter(None, (
         section("Watched PRs",
-                ("PR", "session id", "session state", "PR review state", "local branch", "worktree"),
+                ("PR", "session id", "session state", "PR review state", "watcher code", "local branch",
+                 "worktree"),
                 watching, color=sys.stdout.isatty() and not os.environ.get("NO_COLOR")),
         section("Sessions tagged watcher without a running watcher",
                 ("session id", "session state", "watched PRs", "session name"), unwatched),

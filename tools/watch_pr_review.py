@@ -261,6 +261,9 @@ def git(*argv: str) -> str:
     return subprocess.run(["git", *argv], capture_output=True, text=True, check=True).stdout.strip()
 
 
+COMMIT = git("-C", str(Path(__file__).resolve().parent), "describe", "--always", "--dirty", "--exclude=*")
+
+
 def local_tip(worktree: str, branch: str) -> str | None:
     try:
         return git("-C", worktree, "rev-parse", f"refs/heads/{branch}")
@@ -341,7 +344,7 @@ def main() -> None:
     def register() -> None:
         entry.write_text(json.dumps({"pr": args.pr, "branch": branch, "worktree": worktree,
                                      "session": session["id"], "pid": os.getpid(),
-                                     "db_root": db and str(db.root)}, indent=1))
+                                     "db_root": db and str(db.root), "commit": COMMIT}, indent=1))
 
     register()
     deadline = time.monotonic() + SCAN_WAIT

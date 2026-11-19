@@ -51,6 +51,8 @@ if str(REPO_ROOT) not in sys.path:
 import filedb  # noqa: E402
 
 SCRIPT = REPO_ROOT / "tools" / "watcher_status.py"
+sys.path.insert(0, str(SCRIPT.parent))
+from watch_pr_review import COMMIT  # noqa: E402
 SESSIONS = [("aaaaaaaa", "pushed work (watcher)", "idle"), ("bbbbbbbb", "ahead work", "busy"),
             ("cccccccc", "old thing (watcher)", "done"), ("dddddddd", "gone branch (2 Watchers)", "idle"),
             ("eeeeeeee", "two prs (merged)", "done"), ("ffffffff", "done (PR merged)", "done"),
@@ -105,7 +107,8 @@ class WatcherStatusTests(unittest.TestCase):
                                             (7, "pushed", "mmmmmmmm"), (8, "elsewhere", "mmmmmmmm")):
                 (registry / f"{number}~{branch}~{session}-full").write_text(json.dumps(
                     {"pr": number, "branch": branch, "worktree": str(repo), "session": f"{session}-full",
-                     "db_root": str(db.root)}))
+                     "db_root": str(db.root),
+                     **({"commit": "30a71c6c" if number == 2 else COMMIT} if number < 4 else {})}))
             (registry / "6~unseen~jjjjjjjj-full").write_text(json.dumps(
                 {"pr": 6, "branch": "unseen", "worktree": str(repo), "session": "jjjjjjjj-full",
                  "db_root": None}))
@@ -144,15 +147,18 @@ class WatcherStatusTests(unittest.TestCase):
                                  env={**os.environ, "PATH": f"{fake_bin}:/usr/bin:/bin"}).stdout
             self.assertEqual([re.split("  +", line.strip()) for line in out.splitlines()], [
                 ["Watched PRs"],
-                ["PR", "session id", "session state", "PR review state", "local branch", "worktree"],
-                ["#1", "aaaaaaaa", "idle", "session stopped, moderate_issues unfixed", "pushed", str(repo)],
-                ["#2", "bbbbbbbb", "busy", f"push {pushed[:12]}...{unpushed[:12]}", "ff-ahead", str(repo)],
-                ["#4", "dddddddd", "idle", f"push {pushed[:12]}...missing", "gone", str(repo)],
-                ["#5", "aaaaaaaa", "idle", "pushed, not yet seen by fairy", "ff-sent", str(repo)],
-                ["#6", "jjjjjjjj", "idle", "waiting for fairy's scan", "unseen", str(repo)],
-                ["#7", "mmmmmmmm", "working", "FIX major_issues", "pushed", str(repo)],
+                ["PR", "session id", "session state", "PR review state", "watcher code", "local branch",
+                 "worktree"],
+                ["#1", "aaaaaaaa", "idle", "session stopped, moderate_issues unfixed", "current", "pushed",
+                 str(repo)],
+                ["#2", "bbbbbbbb", "busy", f"push {pushed[:12]}...{unpushed[:12]}", "old 30a71c6c", "ff-ahead",
+                 str(repo)],
+                ["#4", "dddddddd", "idle", f"push {pushed[:12]}...missing", "old", "gone", str(repo)],
+                ["#5", "aaaaaaaa", "idle", "pushed, not yet seen by fairy", "old", "ff-sent", str(repo)],
+                ["#6", "jjjjjjjj", "idle", "waiting for fairy's scan", "old", "unseen", str(repo)],
+                ["#7", "mmmmmmmm", "working", "FIX major_issues", "old", "pushed", str(repo)],
                 ["#8", "mmmmmmmm", "working", f"blocked: elsewhere is checked out in {Path(tmp) / 'other'}",
-                 "elsewhere", str(repo)],
+                 "old", "elsewhere", str(repo)],
                 [""],
                 ["Sessions tagged watcher without a running watcher"],
                 ["session id", "session state", "watched PRs", "session name"],

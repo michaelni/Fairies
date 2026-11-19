@@ -158,6 +158,12 @@ class WatchPrReviewTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, _watcher(tmp) as (registry, _):
             self.assertEqual(_registered(registry)["branch"], "work")
 
+    @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
+    def test_registers_the_commit_it_runs(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, _watcher(tmp) as (registry, _):
+            self.assertEqual(_registered(registry)["commit"], watch_pr_review.COMMIT)
+
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -323,12 +323,14 @@ def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
     it runs in the background.
 
     Once flex capacity was refused ``MAX_FLEX_REFUSALS`` times,
-    ``kwargs["service_tier"]`` is switched to ``default``.
+    ``kwargs["service_tier"]`` is switched to ``default``. A continuation
+    id refused as busy twice is replaced in ``kwargs`` by a new one.
     """
     flex_refusals = 0
+    busy_refusals = 0
 
     def create() -> object:
-        nonlocal flex_refusals
+        nonlocal flex_refusals, busy_refusals
         try:
             return client.responses.create(**kwargs)
         except RateLimitError as exc:
@@ -337,6 +339,16 @@ def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
             flex_refusals += 1
             if flex_refusals < MAX_FLEX_REFUSALS:
                 raise
+        except BadRequestError as exc:
+            busy_refusals += 1
+            if exc.param != "background_options.continuation_id" or busy_refusals > 2:
+                raise
+            logger.warning("%s: continuation id refused %d times (%s)", what, busy_refusals, exc)
+            if busy_refusals == 1:
+                time.sleep(10.0)
+            else:
+                kwargs["extra_body"]["background_options"]["continuation_id"] = uuid.uuid4().hex
+            return create()
         logger.warning("%s: flex refused %d times, continuing on the default service tier",
                        what, flex_refusals)
         kwargs["service_tier"] = "default"

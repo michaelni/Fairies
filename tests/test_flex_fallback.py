@@ -63,7 +63,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import httpx  # noqa: E402
-from openai import APIConnectionError, RateLimitError  # noqa: E402
+from openai import APIConnectionError, BadRequestError, RateLimitError  # noqa: E402
 
 import fairy  # noqa: E402
 import openai_common  # noqa: E402
@@ -198,6 +198,31 @@ class BackgroundResponseTests(unittest.TestCase):
         cancel_of(client).assert_called_once_with("resp_1")
         openai_reviewer.cancel_background_responses()
         cancel_of(client).assert_called_once()
+
+    def test_tool_rounds_leave_a_continuation_id_that_was_refused_as_busy_twice(self, sleep: mock.Mock) -> None:
+        message = "This continuation_id already has the maximum number of queued or running requests."
+        param = "background_options.continuation_id"
+        busy = BadRequestError(
+            message, response=httpx.Response(400, request=httpx.Request(
+                "POST", "https://api.openai.com/v1/responses")),
+            body={"message": message, "type": "invalid_request_error", "param": param, "code": None})
+        sent_ids = []
+        answers = [busy, busy, shell_call_response("r1"), final_response("r2")]
+
+        def create(**kwargs: object) -> object:
+            sent_ids.append(kwargs["extra_body"]["background_options"]["continuation_id"])
+            answer = answers.pop(0)
+            if answer is busy:
+                raise busy
+            return answer
+
+        client = mock.Mock()
+        client.responses.create.side_effect = create
+        with mock.patch.object(openai_reviewer.uuid, "uuid4", return_value=mock.Mock(hex="1" * 32)):
+            run_tool_rounds(client, {"model": "gpt-x", "background": True, "extra_body": {
+                "background_options": {"completion_window": "2h", "continuation_id": "0" * 32}}})
+        self.assertEqual(["0" * 32, "0" * 32, "1" * 32, "1" * 32], sent_ids)
+        sleep.assert_called_once_with(10.0)
 
     def test_tool_rounds_repeat_the_background_options(self, sleep: mock.Mock) -> None:
         background = {"background": True, "extra_body": {"background_options": {

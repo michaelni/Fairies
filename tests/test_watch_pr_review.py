@@ -32,8 +32,11 @@ tools/watch_pr_review.py refuses a PR that fairy's scan has passed.
 
 from __future__ import annotations
 
+import contextlib
+import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -60,6 +63,48 @@ def _stored(root: Path, number: str, age: float) -> filedb.Db:
     stored_at = time.time() - age
     os.utime(db.path(filedb.ITEM_STATE, "pr", number), (stored_at, stored_at))
     return db
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@x", *args],
+                          capture_output=True, text=True, check=True).stdout.strip()
+
+
+def _registered(registry: Path, but: int | None = None) -> dict:
+    """The registry entry of the watcher of PR 7, once a watcher other
+    than pid ``but`` wrote it."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            entry = json.loads(next(registry.glob("7~*")).read_text())
+            if entry["pid"] != but:
+                return entry
+        except (StopIteration, OSError, ValueError):
+            pass
+        time.sleep(0.01)
+    raise AssertionError(f"no watcher registered in {registry}")
+
+
+@contextlib.contextmanager
+def _watcher(tmp: str, *options: str):
+    """Watch PR 7 for session 0000 from a new repository below ``tmp``
+    with HEAD detached, for the PR's head branch work: the registry and the db."""
+    repo, registry, db = Path(tmp) / "repo", Path(tmp) / "watchers", filedb.Db(Path(tmp) / "db")
+    subprocess.run(["git", "init", "--quiet", "--initial-branch=work", str(repo)], check=True)
+    _git(repo, "commit", "--quiet", "--allow-empty", "-m", "c")
+    _git(repo, "checkout", "--quiet", "--detach")
+    db.push(filedb.ITEM_STATE, "pr", "7", {"state": "open", "head_sha": _git(repo, "rev-parse", "HEAD"),
+                                           "head_branch": "work"})
+    subprocess.run([sys.executable, str(SCRIPT), "--pr", "7", "--db-root", str(db.root), "--interval", "0.01",
+                    "--registry", str(registry), *options], cwd=repo, check=True, stdout=subprocess.DEVNULL,
+                   env={**os.environ, "CLAUDE_CODE_SESSION_ID": "0000",
+                        "CLAUDE_CODE_MESSAGING_SOCKET": str(Path(tmp) / "socket")})
+    try:
+        yield registry, db
+    finally:
+        for entry in registry.glob("7~*"):
+            with contextlib.suppress(OSError, ValueError):
+                os.kill(json.loads(entry.read_text())["pid"], signal.SIGTERM)
 
 
 class WatchPrReviewTests(unittest.TestCase):
@@ -108,20 +153,10 @@ class WatchPrReviewTests(unittest.TestCase):
                 self.assertFalse(watch_pr_review.needs_review(db, "7", snapshot, "unpushed"))
                 self.assertFalse(watch_pr_review.needs_review(db, "7", {"head_sha": "new"}, "new"))
 
-    @unittest.skipUnless(shutil.which("git"), "git required")
-    def test_local_branch_is_named_as_the_head_branch_else_checked_out(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp:
-            repo = Path(tmp) / "repo"
-            subprocess.run(["git", "init", "--quiet", "--initial-branch=work", str(repo)], check=True)
-            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@x",
-                            "commit", "--quiet", "--allow-empty", "-m", "c"], check=True)
-            subprocess.run(["git", "-C", str(repo), "branch", "ff-part"], check=True)
-            db = filedb.Db(Path(tmp) / "db")
-            db.push("skipped", "pr", "1", {"head_branch": "ff-part"})
-            db.push("skipped", "pr", "2", {"head_branch": "ff-renamed"})
-            db.push("skipped", "pr", "3", {})
-            for number, branch in (("1", "ff-part"), ("2", "work"), ("3", "work"), ("4", "work")):
-                self.assertEqual(watch_pr_review.local_branch(db, number, str(repo), "work"), branch)
+    @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
+    def test_watches_the_local_branch_named_as_the_head_branch(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, _watcher(tmp) as (registry, _):
+            self.assertEqual(_registered(registry)["branch"], "work")
 
 
 if __name__ == "__main__":

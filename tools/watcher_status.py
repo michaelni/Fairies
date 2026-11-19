@@ -40,9 +40,8 @@ as fairy last saw it nor a remote-tracking ref of the PR's head branch;
 that it is pushed but fairy has not seen it; that fairy's scan has not
 seen the PR; or fairy's review of the head, as ok, or when it found
 moderate or major issues as FIX while the session works on them and as
-session stopped once it does not. The branch is given as the refspec
-to push when the PR's head branch is named differently. On a terminal
-the lines are colored by status.
+session stopped once it does not. The local branch is the one named
+as the PR's head branch. On a terminal the lines are colored by status.
 
 The other sections list the sessions tagged watcher without a running
 watcher, with what the watcher logs say became of it; the sessions a
@@ -54,14 +53,14 @@ A tag is a word in the parentheses of the session name, as in
 "fix foo (watcher)" or "fix foo (PR merged)":
 
     Watched PRs
-      PR     session id  session state  PR review state                        local branch        worktree
-      #1234  1a2b3c4d    busy           push 0f9e8d7c6b5a...1a2b3c4d5e6f       fix-foo:ff-fix-foo  /work/fix-foo
-      #1235  2b3c4d5e    busy           FIX moderate_issues                    fix-bar             /work/fix-bar
-      #1240  7a8b9c0d    done           session stopped, major_issues unfixed  fix-old             /work/fix-old
-      #1238  5e6f7a8b    done           ok minor_issues_approve                fix-quux            /work/fix-quux
-      #1236  3c4d5e6f    done           pushed, not yet seen by fairy          fix-baz             /work/fix-baz
-      #1237  4d5e6f7a    done           no review of this head                 fix-qux             /work/fix-qux
-      #1239  6f7a8b9c    done           waiting for fairy's scan               fix-new             /work/fix-new
+      PR     session id  session state  PR review state                        local branch  worktree
+      #1234  1a2b3c4d    busy           push 0f9e8d7c6b5a...1a2b3c4d5e6f       fix-foo       /work/fix-foo
+      #1235  2b3c4d5e    busy           FIX moderate_issues                    fix-bar       /work/fix-bar
+      #1240  7a8b9c0d    done           session stopped, major_issues unfixed  fix-old       /work/fix-old
+      #1238  5e6f7a8b    done           ok minor_issues_approve                fix-quux      /work/fix-quux
+      #1236  3c4d5e6f    done           pushed, not yet seen by fairy          fix-baz       /work/fix-baz
+      #1237  4d5e6f7a    done           no review of this head                 fix-qux       /work/fix-qux
+      #1239  6f7a8b9c    done           waiting for fairy's scan               fix-new       /work/fix-new
 
     Sessions tagged watcher without a running watcher
       session id  session state  watched PRs                                             session name
@@ -206,7 +205,7 @@ def main() -> None:
                     "(default: $CLAUDE_CONFIG_DIR and every ~/.claude* with a jobs directory)")
     args = ap.parse_args()
     dirs = args.config_dir or config_dirs()
-    running = [json.loads(entry.read_text()) for entry in sorted(args.registry.glob("*~*~*"))]
+    running = [json.loads(entry.read_text()) for entry in sorted(args.registry.glob("*~*"))]
     sessions = [(config_dir, session) for config_dir in dirs for session in sessions_of(config_dir)]
     pins = set().union(*map(pins_of, dirs))
     activity = {session["sessionId"]: "busy" if session.get("status") == "busy"
@@ -218,15 +217,15 @@ def main() -> None:
         if not watcher["db_root"]:
             watching.append((f"#{watcher['pr']}", watcher["session"][:8],
                              activity.get(watcher["session"], "no session"),
-                             "waiting for fairy's scan", watcher["branch"], watcher["worktree"]))
+                             "waiting for fairy's scan", watcher["branch"] or "", watcher["worktree"]))
             continue
         pr = snapshot(watcher["db_root"], str(watcher["pr"]))
+        branch = head_branch(filedb.Db(Path(watcher["db_root"])), str(watcher["pr"])) or watcher["branch"]
         local = subprocess.run(["git", "-C", watcher["worktree"], "rev-parse", "--verify", "--quiet",
-                                "refs/heads/" + watcher["branch"]], capture_output=True, text=True)
+                                "refs/heads/" + branch], capture_output=True, text=True)
         tip = local.stdout.strip() or local.stderr.strip() or "missing"
-        remote = head_branch(filedb.Db(Path(watcher["db_root"])), str(watcher["pr"])) or watcher["branch"]
         pushed = subprocess.run(["git", "-C", watcher["worktree"], "for-each-ref", "--points-at", tip,
-                                 f"refs/remotes/*/{remote}"], capture_output=True, text=True).stdout
+                                 f"refs/remotes/*/{branch}"], capture_output=True, text=True).stdout
         review = head_review(filedb.Db(Path(watcher["db_root"])), str(watcher["pr"]), pr.get("head_sha"))
         verdict = ((review or {}).get("review") or {}).get("classification")
         if pr.get("state") == "open":
@@ -238,8 +237,7 @@ def main() -> None:
                 else f"FIX {verdict}" if review and watcher["session"] in working
                 else f"session stopped, {verdict} unfixed" if review
                 else "no review of this head",
-                watcher["branch"] if remote == watcher["branch"] else f"{watcher['branch']}:{remote}",
-                watcher["worktree"]))
+                branch, watcher["worktree"]))
     attached = {watcher["session"]: watcher["pr"] for watcher in running}
     history = watched_prs(args.registry)
     for config_dir, session in sessions:

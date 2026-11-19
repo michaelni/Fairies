@@ -80,8 +80,8 @@ class WatcherStatusTests(unittest.TestCase):
             _git(repo, "branch", "pushed")
             _git(repo, "commit", "-qm", "unpushed", "--allow-empty")
             unpushed = _git(repo, "rev-parse", "master").strip()
-            _git(repo, "branch", "ahead")
-            _git(repo, "branch", "sent")
+            _git(repo, "branch", "ff-ahead")
+            _git(repo, "branch", "ff-sent")
             _git(repo, "update-ref", "refs/remotes/fork/ff-sent", unpushed)
             db = filedb.Db(Path(tmp) / "db")
             registry = Path(tmp) / "watchers"
@@ -144,9 +144,9 @@ class WatcherStatusTests(unittest.TestCase):
                 ["Watched PRs"],
                 ["PR", "session id", "session state", "PR review state", "local branch", "worktree"],
                 ["#1", "aaaaaaaa", "idle", "session stopped, moderate_issues unfixed", "pushed", str(repo)],
-                ["#2", "bbbbbbbb", "busy", f"push {pushed[:12]}...{unpushed[:12]}", "ahead:ff-ahead", str(repo)],
+                ["#2", "bbbbbbbb", "busy", f"push {pushed[:12]}...{unpushed[:12]}", "ff-ahead", str(repo)],
                 ["#4", "dddddddd", "idle", f"push {pushed[:12]}...missing", "gone", str(repo)],
-                ["#5", "aaaaaaaa", "idle", "pushed, not yet seen by fairy", "sent:ff-sent", str(repo)],
+                ["#5", "aaaaaaaa", "idle", "pushed, not yet seen by fairy", "ff-sent", str(repo)],
                 ["#6", "jjjjjjjj", "idle", "waiting for fairy's scan", "unseen", str(repo)],
                 ["#7", "mmmmmmmm", "working", "FIX major_issues", "pushed", str(repo)],
                 [""],

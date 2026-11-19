@@ -46,7 +46,8 @@ import random
 import re
 import threading
 import time
-from typing import Callable, Iterable, Iterator
+from pathlib import Path
+from typing import IO, Callable, Iterable, Iterator
 
 from common import default_cache_path
 
@@ -95,6 +96,20 @@ def _slot_held() -> None:
         callback()
 
 
+def _try_lock(path: Path) -> IO[str] | None:
+    """The locked ``path``, None while another holder has it."""
+    handle = open(path, "a")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        handle.close()
+        return None
+    except BaseException:
+        handle.close()
+        raise
+    return handle
+
+
 @contextmanager
 def slot(provider: str) -> Iterator[None]:
     """Hold one of ``provider``'s slots for the duration of the block.
@@ -116,15 +131,9 @@ def slot(provider: str) -> Iterator[None]:
     waited = False
     while True:
         for index in range(limit):
-            handle = open(lock_dir / f"{provider}.slot.{index}", "a")
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                handle.close()
+            handle = _try_lock(lock_dir / f"{provider}.slot.{index}")
+            if handle is None:
                 continue
-            except BaseException:
-                handle.close()
-                raise
             (logger.info if waited else logger.debug)(
                 "%s slot %d/%d acquired after %.1fs",
                 provider, index, limit, time.monotonic() - started,

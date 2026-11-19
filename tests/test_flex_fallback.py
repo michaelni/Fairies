@@ -100,6 +100,34 @@ class RefusingClient:
         return self.answers.pop(0)
 
 
+def final_response(response_id: str, output: Sequence[object] = ()) -> mock.Mock:
+    rsp = mock.Mock()
+    rsp.id = response_id
+    rsp.dumped = {"output": list(output)}
+    return rsp
+
+
+def shell_call_response(response_id: str) -> mock.Mock:
+    return final_response(response_id, [{
+        "type": "function_call", "call_id": response_id, "name": "shell",
+        "arguments": '{"command": "true"}'}])
+
+
+def run_tool_rounds(client: object, initial_kwargs: dict[str, object]) -> None:
+    session = mock.Mock(spec=podman_host.ContainerShellSession)
+    session.exec.return_value = podman_host.ExecResult(
+        exit_code=0, stdout="", stderr="", duration_s=0.01,
+        stdout_truncated=False, stderr_truncated=False)
+    with mock.patch.object(openai_reviewer, "response_to_debug_json",
+                           side_effect=lambda rsp: rsp.dumped):
+        openai_reviewer.run_responses_resolving_podman_shell(
+            client, initial_kwargs=initial_kwargs,
+            shells={"x86_64": session}, machine_labels=("x86_64",),
+            open_shell=lambda label: (session, ""),
+            max_tool_rounds=10, max_shell_timeout_s=60.0,
+            what="test", verbose=False)
+
+
 @mock.patch.object(openai_common.time, "sleep")
 class FlexRefusalFallbackTests(unittest.TestCase):
     def test_last_flex_refusal_resends_on_default_without_waiting(self, sleep: mock.Mock) -> None:
@@ -118,34 +146,11 @@ class FlexRefusalFallbackTests(unittest.TestCase):
         self.assertEqual(["flex"] * 6, client.sent_tiers)
 
     def test_tool_rounds_after_a_fallback_stay_on_default(self, sleep: mock.Mock) -> None:
-        def response(response_id: str, *, calls_shell: bool) -> mock.Mock:
-            rsp = mock.Mock()
-            rsp.id = response_id
-            rsp.dumped = {"output": [{
-                "type": "function_call", "call_id": response_id, "name": "shell",
-                "arguments": '{"command": "true"}',
-            }] if calls_shell else []}
-            return rsp
-
         client = RefusingClient(
             *["flex_unavailable"] * MAX_FLEX_REFUSALS,
-            answers=[response("r1", calls_shell=True),
-                     response("r2", calls_shell=True),
-                     response("r3", calls_shell=False)],
+            answers=[shell_call_response("r1"), shell_call_response("r2"), final_response("r3")],
             answers_before_refusals=1)
-        session = mock.Mock(spec=podman_host.ContainerShellSession)
-        session.exec.return_value = podman_host.ExecResult(
-            exit_code=0, stdout="", stderr="", duration_s=0.01,
-            stdout_truncated=False, stderr_truncated=False)
-        with mock.patch.object(openai_reviewer, "response_to_debug_json",
-                               side_effect=lambda rsp: rsp.dumped):
-            openai_reviewer.run_responses_resolving_podman_shell(
-                client,
-                initial_kwargs={"model": "gpt-x", "service_tier": "flex"},
-                shells={"x86_64": session}, machine_labels=("x86_64",),
-                open_shell=lambda label: (session, ""),
-                max_tool_rounds=10, max_shell_timeout_s=60.0,
-                what="test", verbose=False)
+        run_tool_rounds(client, {"model": "gpt-x", "service_tier": "flex"})
         self.assertEqual(["flex"] * (1 + MAX_FLEX_REFUSALS) + ["default"] * 2,
                          client.sent_tiers)
 

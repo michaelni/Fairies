@@ -57,6 +57,7 @@
 #   PODMAN_SSH  ssh dest for the podman host   (e.g. fairy@podman-host)
 #   TREE        checkout to run fairy from     (default this repo)
 #   WRAPPER_EXTRA  extra wrapper args, e.g. "--extra-model zai:glm-5.3 --combine-model openai:gpt-5.4"
+#   CONFIG_EXTRA  extra configurator args, e.g. "--llm-timeout 86400"
 #   DRY_RUN     non-empty writes each cell's config and stops before the
 #               agent runs, so a setup can be checked without spending tokens
 #
@@ -83,6 +84,7 @@ set -euo pipefail
 cd "${TREE:-$(dirname "$0")/..}"
 ROOT=$(pwd)
 WRAPPER_EXTRA=${WRAPPER_EXTRA:-}
+CONFIG_EXTRA=${CONFIG_EXTRA:-}
 DRY_RUN=${DRY_RUN:-}
 
 PRS=(${PRS:-22290 22337 22624 20997})
@@ -148,6 +150,7 @@ run_one() {
         --patch-pr-ref-template 'fforge/pr/{number}' \
         --cache "$outdir/cache.pkl" \
         --forced-only --force-review-non-open ${FORCE_ENGAGE:+--force-engage} $force \
+        $CONFIG_EXTRA \
         --llm-review-cmd "./pr_review_wrapper.py
             --repo-root $PATCH_REPO $extra
             $CONTAINER_ARGS $WRAPPER_EXTRA

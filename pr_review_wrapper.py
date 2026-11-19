@@ -144,6 +144,7 @@ from openai_common import (
 )
 from openai_reviewer import (
     OpenAIResources,
+    SERVICE_TIERS,
     build_response_include,
     build_response_tools,
     make_openai_http_client,
@@ -388,7 +389,7 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument(
         "--service-tier",
-        choices=["auto", "default", "flex", "priority"],
+        choices=SERVICE_TIERS,
         default="flex",
         help=(
             "OpenAI ``service_tier`` parameter passed to the main "
@@ -406,7 +407,7 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument(
         "--triage-service-tier",
-        choices=["auto", "default", "flex", "priority"],
+        choices=SERVICE_TIERS,
         default=None,
         help=(
             "Optional OpenAI ``service_tier`` for the triage and vet responses.create "

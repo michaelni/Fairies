@@ -82,6 +82,7 @@ __all__ = [
     "OPENAI_TCP_KEEPALIVE_SOCKET_OPTIONS",
     "OpenAIResources",
     "OpenAIReviewer",
+    "SERVICE_TIERS",
     "build_response_include",
     "build_response_tools",
     "extract_function_calls_from_response",
@@ -101,6 +102,7 @@ logger = logging.getLogger(__name__)
 # ``--service-tier``. Distinct from an explicit ``None``, which sends no
 # tier at all (account default).
 INHERIT_SERVICE_TIER = "__inherit__"
+SERVICE_TIERS = ("auto", "default", "flex", "priority")
 
 CONTENT_FLAG_ERROR_CODES = ("cyber_policy", "invalid_prompt")
 

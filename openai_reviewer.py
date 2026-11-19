@@ -42,15 +42,18 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+from functools import partial
 import json
 import logging
 import re
 import socket
 import time
 from typing import Callable, Sequence
+import uuid
 
 import httpx
-from openai import BadRequestError, DefaultHttpxClient, OpenAI, RateLimitError
+from openai import (APIConnectionError, APIError, BadRequestError, DefaultHttpxClient, OpenAI,
+                    RateLimitError)
 
 import concurrency
 from common import dump_response_debug_artifacts, response_to_debug_json
@@ -85,6 +88,7 @@ __all__ = [
     "SERVICE_TIERS",
     "build_response_include",
     "build_response_tools",
+    "cancel_background_responses",
     "extract_function_calls_from_response",
     "extract_response_annotations",
     "extract_response_file_citation_metadata",
@@ -102,7 +106,8 @@ logger = logging.getLogger(__name__)
 # ``--service-tier``. Distinct from an explicit ``None``, which sends no
 # tier at all (account default).
 INHERIT_SERVICE_TIER = "__inherit__"
-SERVICE_TIERS = ("auto", "default", "flex", "priority")
+BACKGROUND_COMPLETION_WINDOWS = {"background-2h": "2h", "background-8h": "8h"}
+SERVICE_TIERS = ("auto", "default", "flex", "priority", *BACKGROUND_COMPLETION_WINDOWS)
 
 CONTENT_FLAG_ERROR_CODES = ("cyber_policy", "invalid_prompt")
 
@@ -295,9 +300,27 @@ def extract_function_calls_from_response(response: object) -> list[dict[str, str
     return calls
 
 
+_background_response_clients: dict[str, OpenAI] = {}
+
+
+def _cancel_background_response(client: OpenAI, response_id: str) -> None:
+    logger.warning("cancelling background response %s", response_id)
+    try:
+        client.with_options(timeout=10.0).responses.cancel(response_id)
+    except APIError as exc:
+        logger.warning("cancelling background response %s failed: %s", response_id, exc)
+
+
+def cancel_background_responses() -> None:
+    """Cancel every background response this process still waits for."""
+    for response_id, client in _background_response_clients.copy().items():
+        _cancel_background_response(client, response_id)
+
+
 def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
                     what: str, verbose: bool) -> object:
-    """``responses.create`` retried while rate limited.
+    """``responses.create`` retried while rate limited, waited for while
+    it runs in the background.
 
     Once flex capacity was refused ``MAX_FLEX_REFUSALS`` times,
     ``kwargs["service_tier"]`` is switched to ``default``.
@@ -319,7 +342,7 @@ def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
         kwargs["service_tier"] = "default"
         return client.responses.create(**kwargs)
 
-    return call_with_rate_limit_retry(
+    response = call_with_rate_limit_retry(
         create,
         what=what,
         verbose=verbose,
@@ -330,6 +353,29 @@ def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
         # them here would risk piling up duplicate billed runs.
         retry_transient=False,
     )
+    created = time.monotonic()
+    logged_status = None
+    try:
+        while response.status in ("queued", "in_progress"):
+            _background_response_clients[response.id] = client
+            if response.status != logged_status:
+                logged_status = response.status
+                logger.debug("%s: background response %s is %s after %.0fs",
+                             what, response.id, logged_status, time.monotonic() - created)
+            abort_if_cancelled()
+            time.sleep(min(30.0, 1 + 0.1 * (time.monotonic() - created)))
+            try:
+                response = call_with_rate_limit_retry(
+                    partial(client.responses.retrieve, response.id),
+                    what=f"{what} (background poll)", verbose=verbose, retry_transient=False)
+            except APIConnectionError as exc:
+                logger.warning("%s: polling background response %s failed: %s", what, response.id, exc)
+    except BaseException:
+        _cancel_background_response(client, response.id)
+        raise
+    finally:
+        _background_response_clients.pop(response.id, None)
+    return response
 
 
 def run_responses_resolving_podman_shell(
@@ -447,6 +493,9 @@ def run_responses_resolving_podman_shell(
         st = previous_kwargs.get("service_tier")
         if st is not None:
             follow["service_tier"] = st
+        for background_key in ("background", "extra_body"):
+            if background_key in initial_kwargs:
+                follow[background_key] = initial_kwargs[background_key]
         mtc = initial_kwargs.get("max_tool_calls")
         if mtc is not None:
             follow["max_tool_calls"] = mtc
@@ -853,7 +902,14 @@ class OpenAIReviewer(Reviewer):
             response_kwargs["reasoning"] = reasoning
         if args.max_tool_calls is not None:
             response_kwargs["max_tool_calls"] = args.max_tool_calls
-        if self.service_tier is not None:
+        completion_window = BACKGROUND_COMPLETION_WINDOWS.get(self.service_tier)
+        if completion_window is not None:
+            response_kwargs.update(
+                service_tier="default", background=True,
+                extra_body={"background_options": {
+                    "completion_window": completion_window,
+                    "continuation_id": uuid.uuid4().hex}})
+        elif self.service_tier is not None:
             response_kwargs["service_tier"] = self.service_tier
         pck = prompt_cache_key_for(self.role.name, ctx.request)
         if pck is not None:

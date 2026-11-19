@@ -93,9 +93,10 @@ class _FakeResponses:
         self._payload = response_payload
         self.last_kwargs: dict[str, object] | None = None
 
-    def create(self, **kwargs: object) -> dict[str, object]:
+    def create(self, **kwargs: object) -> mock.Mock:
         self.last_kwargs = dict(kwargs)
-        return self._payload
+        return mock.Mock(status=self._payload.get("status"), output_text=None,
+                         model_dump=lambda: self._payload)
 
 
 class _FakeOpenAIClient:

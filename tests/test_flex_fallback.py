@@ -63,7 +63,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import httpx  # noqa: E402
-from openai import RateLimitError  # noqa: E402
+from openai import APIConnectionError, RateLimitError  # noqa: E402
 
 import fairy  # noqa: E402
 import openai_common  # noqa: E402
@@ -79,11 +79,18 @@ def rate_limit_error(code: str) -> RateLimitError:
     return RateLimitError(code, response=response, body={"code": code})
 
 
+ANSWER = mock.Mock(status="completed")
+
+
+def cancel_of(client: mock.Mock) -> mock.Mock:
+    return client.with_options.return_value.responses.cancel
+
+
 class RefusingClient:
     """``responses.create`` refuses flex requests with the queued error
     codes once ``answers_before_refusals`` requests were answered."""
 
-    def __init__(self, *refusal_codes: str, answers: Sequence[object] = ("answer",),
+    def __init__(self, *refusal_codes: str, answers: Sequence[object] = (ANSWER,),
                  answers_before_refusals: int = 0) -> None:
         self.refusal_codes = list(refusal_codes)
         self.answers = list(answers)
@@ -133,7 +140,7 @@ class FlexRefusalFallbackTests(unittest.TestCase):
     def test_last_flex_refusal_resends_on_default_without_waiting(self, sleep: mock.Mock) -> None:
         client = RefusingClient(*["flex_unavailable"] * (MAX_FLEX_REFUSALS + 2))
         kwargs = {"model": "gpt-x", "service_tier": "flex"}
-        self.assertEqual("answer", openai_reviewer.create_response(
+        self.assertIs(ANSWER, openai_reviewer.create_response(
             client, kwargs, what="test", verbose=False))
         self.assertEqual(["flex"] * MAX_FLEX_REFUSALS + ["default"], client.sent_tiers)
         self.assertEqual([mock.call(300.0)] * (MAX_FLEX_REFUSALS - 1), sleep.call_args_list)
@@ -153,6 +160,53 @@ class FlexRefusalFallbackTests(unittest.TestCase):
         run_tool_rounds(client, {"model": "gpt-x", "service_tier": "flex"})
         self.assertEqual(["flex"] * (1 + MAX_FLEX_REFUSALS) + ["default"] * 2,
                          client.sent_tiers)
+
+
+@mock.patch.object(openai_common.time, "sleep")
+class BackgroundResponseTests(unittest.TestCase):
+    def test_background_response_is_polled_until_it_left_the_queue(self, sleep: mock.Mock) -> None:
+        client = mock.Mock()
+        client.responses.create.return_value = mock.Mock(id="resp_1", status="queued")
+        client.responses.retrieve.side_effect = [
+            mock.Mock(id="resp_1", status="in_progress"),
+            APIConnectionError(request=httpx.Request("GET", "https://api.openai.com/v1/responses/resp_1")),
+            ANSWER]
+        with mock.patch.object(openai_reviewer, "abort_if_cancelled"):
+            self.assertIs(ANSWER, openai_reviewer.create_response(
+                client, {"model": "gpt-x", "background": True}, what="test", verbose=False))
+        self.assertEqual([mock.call("resp_1")] * 3, client.responses.retrieve.call_args_list)
+        cancel_of(client).assert_not_called()
+
+    def test_cancelled_review_cancels_its_background_response(self, sleep: mock.Mock) -> None:
+        client = mock.Mock()
+        client.responses.create.return_value = mock.Mock(id="resp_1", status="queued")
+        cancel_of(client).side_effect = rate_limit_error("already_completed")
+        with mock.patch.object(openai_reviewer, "abort_if_cancelled", side_effect=SystemExit(3)):
+            with self.assertRaises(SystemExit):
+                openai_reviewer.create_response(
+                    client, {"model": "gpt-x", "background": True}, what="test", verbose=False)
+        cancel_of(client).assert_called_once_with("resp_1")
+
+    def test_terminated_wrapper_cancels_the_responses_it_waits_for(self, sleep: mock.Mock) -> None:
+        client = mock.Mock()
+        client.responses.create.return_value = mock.Mock(id="resp_1", status="queued")
+        client.responses.retrieve.return_value = mock.Mock(id="resp_1", status="completed")
+        with mock.patch.object(openai_reviewer, "abort_if_cancelled",
+                               side_effect=openai_reviewer.cancel_background_responses):
+            openai_reviewer.create_response(
+                client, {"model": "gpt-x", "background": True}, what="test", verbose=False)
+        cancel_of(client).assert_called_once_with("resp_1")
+        openai_reviewer.cancel_background_responses()
+        cancel_of(client).assert_called_once()
+
+    def test_tool_rounds_repeat_the_background_options(self, sleep: mock.Mock) -> None:
+        background = {"background": True, "extra_body": {"background_options": {
+            "completion_window": "2h", "continuation_id": "0" * 32}}}
+        client = mock.Mock()
+        client.responses.create.side_effect = [shell_call_response("r1"), final_response("r2")]
+        run_tool_rounds(client, {"model": "gpt-x", **background})
+        for call in client.responses.create.call_args_list:
+            self.assertEqual(background, {key: call.kwargs[key] for key in background})
 
 
 class FlexFallbackExtraArgsTests(unittest.TestCase):

@@ -398,6 +398,8 @@ def parse_args() -> argparse.Namespace:
             "models (gpt-5 / o-series at the time of writing) and is useful as "
             "a cost-reduction measure for batch PR review runs. ``priority`` "
             "is the opposite trade-off (faster, more expensive). "
+            "``background-2h`` / ``background-8h`` run in background mode "
+            "with that completion window. "
             "Affects the main responses.create call "
             "only; the triage and vet calls have their own ``--triage-service-tier`` knob "
             "and is not implicitly coupled to this one. Note: not every model "
@@ -1296,7 +1298,8 @@ def unattended_posting_block(review: Review, task: str) -> str | None:
 
 def stop_containers_on_termination() -> None:
     """On SIGTERM, or when the parent process (fairy's worker) exits,
-    remove every container this run started and exit with 143. Pause
+    remove every container and cancel every OpenAI background response
+    this run started and exit with 143. Pause
     them within a second of the halt file appearing: a review stops only
     at its next boundary, and a CLI agent pass that makes no further shell
     call never reaches one."""
@@ -1316,6 +1319,7 @@ def stop_containers_on_termination() -> None:
                        "SIGTERM received" if terminated.is_set()
                        else f"parent process {parent_pid} exited")
         podman_host.stop_all_containers()
+        openai_reviewer.cancel_background_responses()
         os._exit(128 + signal.SIGTERM)
 
     threading.Thread(target=watch, name="termination-watch", daemon=True).start()

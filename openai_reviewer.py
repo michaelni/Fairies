@@ -336,6 +336,14 @@ class TierFallbacks:
     tier_kwargs: list[ResponseKwargs] = field(default_factory=list)
     replace_continuation_id: Callable[[], str] = lambda: uuid.uuid4().hex
 
+    def move_to_next_tier(self, kwargs: ResponseKwargs, what: str, refusal: object,
+                          log: Callable[..., None] = logger.warning) -> None:
+        for tier_kwarg in TIER_KWARGS:
+            kwargs.pop(tier_kwarg, None)
+        kwargs.update(self.tier_kwargs.pop(0))
+        log("%s: service tier refused (%s), continuing with %s", what, refusal,
+            {tier_kwarg: kwargs.get(tier_kwarg) for tier_kwarg in TIER_KWARGS})
+
 
 def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
                     what: str, verbose: bool,
@@ -378,11 +386,7 @@ def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
                     or kwargs.get("service_tier") == "flex" and exc.param is None and exc.code is None):
                 raise
             refusal, log_refusal = exc, logger.info
-        for tier_kwarg in TIER_KWARGS:
-            kwargs.pop(tier_kwarg, None)
-        kwargs.update(fallbacks.tier_kwargs.pop(0))
-        log_refusal("%s: service tier refused (%s), continuing with %s", what, refusal,
-                    {tier_kwarg: kwargs.get(tier_kwarg) for tier_kwarg in TIER_KWARGS})
+        fallbacks.move_to_next_tier(kwargs, what, refusal, log_refusal)
         return create()
 
     response = call_with_rate_limit_retry(

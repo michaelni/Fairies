@@ -459,13 +459,19 @@ def run_responses_resolving_podman_shell(
     the same conversation file.
 
     A background response that failed with a server error is requested
-    again, ``DEFAULT_TRANSIENT_API_RETRIES`` times at most.
+    again, ``DEFAULT_TRANSIENT_API_RETRIES`` times at most. One that
+    failed for lack of flex capacity is requested again after the delay
+    OpenAI names, on the next service tier from its ``MAX_FLEX_REFUSALS``th
+    failure on.
     """
     conv_path: str | None = None
+    fallbacks = fallbacks or TierFallbacks()
 
     def create_and_dump(kwargs: ResponseKwargs, what_label: str) -> object:
         nonlocal conv_path
-        for server_error_retries in range(DEFAULT_TRANSIENT_API_RETRIES, -1, -1):
+        server_error_retries = DEFAULT_TRANSIENT_API_RETRIES
+        flex_refusals = 0
+        while True:
             abort_if_cancelled()
             with concurrency.slot("openai"):
                 resp = create_response(client, kwargs, what=what_label, verbose=verbose,
@@ -475,11 +481,24 @@ def run_responses_resolving_podman_shell(
                     resp, kwargs, wrapper_request=wrapper_request,
                     debug_dir=debug_dir, verbose=verbose, conversation=conv_path,
                 ) or conv_path
-            if not (server_error_retries and kwargs.get("background") and resp.status == "failed"
-                    and resp.error is not None and resp.error.code == "server_error"):
+            error_code = resp.error.code if resp.status == "failed" and resp.error is not None else None
+            if error_code == "flex_unavailable":
+                flex_refusals += 1
+                if flex_refusals < MAX_FLEX_REFUSALS:
+                    retry_after = float((resp.error.model_extra or {}).get("headers", {}).get("retry-after", 300))
+                    logger.warning("%s: background response %s failed (%s), requesting it again in %.0fs",
+                                   what_label, resp.id, resp.error.message, retry_after)
+                    time.sleep(retry_after)
+                elif fallbacks.tier_kwargs:
+                    fallbacks.move_to_next_tier(kwargs, what_label, resp.error.message)
+                else:
+                    return resp
+            elif error_code == "server_error" and kwargs.get("background") and server_error_retries:
+                server_error_retries -= 1
+                logger.warning("%s: background response %s failed (%s), requesting it again",
+                               what_label, resp.id, resp.error.message)
+            else:
                 return resp
-            logger.warning("%s: background response %s failed (%s), requesting it again",
-                           what_label, resp.id, resp.error.message)
 
     response = create_and_dump(initial_kwargs, what)
     previous_kwargs = initial_kwargs

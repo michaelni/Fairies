@@ -249,6 +249,37 @@ class BackgroundResponseTests(unittest.TestCase):
                 run_tool_rounds(client, {"model": "gpt-x", "background": background})
                 self.assertEqual(sent, client.responses.create.call_count)
 
+    def test_tool_round_that_failed_for_lack_of_flex_capacity_is_requested_again_later(
+            self, sleep: mock.Mock) -> None:
+        failed = final_response("resp_1")
+        failed.status = "failed"
+        failed.error = ResponseError.model_construct(
+            code="flex_unavailable", message="Flex processing is temporarily unavailable. "
+            "Please try again later or use standard processing.",
+            headers={"retry-after": "300", "retry-after-ms": "300000"})
+        background = {"service_tier": "default", "background": True, "extra_body": {
+            "background_options": {"completion_window": "2h", "continuation_id": "0" * 32}}}
+        for failures, last_tier in ((1, background), (MAX_FLEX_REFUSALS, {"service_tier": "default"})):
+            with self.subTest(failures=failures):
+                sent = []
+                answers = [failed] * failures + [final_response("resp_2")]
+
+                def create(**kwargs: object) -> object:
+                    sent.append({key: kwargs[key] for key in openai_reviewer.TIER_KWARGS if key in kwargs})
+                    return answers.pop(0)
+
+                client = mock.Mock()
+                client.responses.create.side_effect = create
+                sleep.reset_mock()
+                run_tool_rounds(client, {"model": "gpt-x", **background}, to_default())
+                self.assertEqual([background] * failures + [last_tier], sent)
+                self.assertEqual([mock.call(300.0)] * min(failures, MAX_FLEX_REFUSALS - 1),
+                                 sleep.call_args_list)
+        client = mock.Mock()
+        client.responses.create.side_effect = [failed] * 99
+        run_tool_rounds(client, {"model": "gpt-x", **background})
+        self.assertEqual(MAX_FLEX_REFUSALS, client.responses.create.call_count)
+
     def test_cancelled_review_cancels_its_background_response(self, sleep: mock.Mock) -> None:
         client = mock.Mock()
         client.responses.create.return_value = mock.Mock(id="resp_1", status="queued")

@@ -120,7 +120,7 @@ TIER_KWARGS = ("service_tier", "background", "extra_body")
 
 CONTENT_FLAG_ERROR_CODES = ("cyber_policy", "invalid_prompt")
 
-MAX_FLEX_REFUSALS = 9
+MAX_FLEX_REFUSALS = 3
 
 # TCP keepalive for every OpenAI HTTP connection. The main
 # ``responses.create`` call is non-streaming, so zero bytes arriving for

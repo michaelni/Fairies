@@ -390,16 +390,17 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--service-tier",
         choices=SERVICE_TIERS,
-        default="flex",
+        default="flex-2h",
         help=(
             "OpenAI ``service_tier`` parameter passed to the main "
-            "responses.create call (default: flex). ``flex`` trades higher latency / "
+            "responses.create call (default: flex-2h). ``flex`` trades higher latency / "
             "best-effort capacity for a substantially lower price on supported "
             "models (gpt-5 / o-series at the time of writing) and is useful as "
             "a cost-reduction measure for batch PR review runs. ``priority`` "
             "is the opposite trade-off (faster, more expensive). "
             "``background-2h`` / ``background-8h`` run in background mode "
-            "with that completion window. "
+            "with that completion window. ``flex-2h`` / ``flex-8h`` use flex "
+            "and, for a model without flex, that completion window. "
             "Affects the main responses.create call "
             "only; the triage and vet calls have their own ``--triage-service-tier`` knob "
             "and is not implicitly coupled to this one. Note: not every model "

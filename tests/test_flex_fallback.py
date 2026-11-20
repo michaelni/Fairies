@@ -38,8 +38,7 @@ up to ``3 * llm_timeout`` per PR on the same dead-end queue.
 
 ``flex_fallback_extra_args`` extracts the last-attempt fallback
 policy: when the configured wrapper cmd asked for ``--service-tier
-flex`` and/or ``--triage-service-tier flex``, or left
-``--service-tier`` at the wrapper's flex default, the helper returns
+flex`` and/or ``--triage-service-tier flex``, the helper returns
 the argparse-last-wins overrides that downgrade those tiers to
 ``default``. Other tiers are left alone so the helper is a no-op for
 non-flex setups.
@@ -324,11 +323,10 @@ class ServiceTierLadderTests(unittest.TestCase):
 
 
 class FlexFallbackExtraArgsTests(unittest.TestCase):
-    def test_unset_service_tier_is_the_wrapper_flex_default(self) -> None:
+    def test_unset_service_tier_is_not_flex(self) -> None:
         for cmd in ("", "./pr_review_wrapper.py --model gpt-5.4 --reasoning-effort high"):
             with self.subTest(cmd=cmd):
-                self.assertEqual(fairy.flex_fallback_extra_args(cmd),
-                                 ["--service-tier", "default"])
+                self.assertEqual(fairy.flex_fallback_extra_args(cmd), [])
 
     def test_non_flex_tier_returns_empty(self) -> None:
         # Operator already on ``default`` / ``priority`` -- nothing to

@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 import json
 import logging
@@ -110,7 +110,13 @@ logger = logging.getLogger(__name__)
 # tier at all (account default).
 INHERIT_SERVICE_TIER = "__inherit__"
 BACKGROUND_COMPLETION_WINDOWS = {"background-2h": "2h", "background-8h": "8h"}
-SERVICE_TIERS = ("auto", "default", "flex", "priority", *BACKGROUND_COMPLETION_WINDOWS)
+SERVICE_TIER_LADDERS = {
+    "flex":    ("flex", "default"),
+    "flex-2h": ("flex", "background-2h", "default"),
+    "flex-8h": ("flex", "background-8h", "default"),
+}
+SERVICE_TIERS = ("auto", "default", "priority", *BACKGROUND_COMPLETION_WINDOWS, *SERVICE_TIER_LADDERS)
+TIER_KWARGS = ("service_tier", "background", "extra_body")
 
 CONTENT_FLAG_ERROR_CODES = ("cyber_policy", "invalid_prompt")
 
@@ -320,15 +326,27 @@ def cancel_background_responses() -> None:
         _cancel_background_response(client, response_id)
 
 
+@dataclass
+class TierFallbacks:
+    """What the requests of a review pass continue with when OpenAI refuses them.
+
+    tier_kwargs:  request kwargs of the service tiers still to try, in order
+    """
+    tier_kwargs: list[ResponseKwargs] = field(default_factory=list)
+
+
 def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
-                    what: str, verbose: bool) -> object:
+                    what: str, verbose: bool,
+                    fallbacks: TierFallbacks | None = None) -> object:
     """``responses.create`` retried while rate limited, waited for while
     it runs in the background.
 
-    Once flex capacity was refused ``MAX_FLEX_REFUSALS`` times,
-    ``kwargs["service_tier"]`` is switched to ``default``. A continuation
-    id refused as busy twice is replaced in ``kwargs`` by a new one.
+    ``kwargs`` moves to the next of ``fallbacks.tier_kwargs`` when the
+    model does not support its service tier or completion window, or flex
+    capacity was refused ``MAX_FLEX_REFUSALS`` times. A continuation id
+    refused as busy twice is replaced in ``kwargs``.
     """
+    fallbacks = fallbacks or TierFallbacks()
     flex_refusals = 0
     busy_refusals = 0
 
@@ -340,22 +358,29 @@ def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
             if exc.code != "flex_unavailable":
                 raise
             flex_refusals += 1
-            if flex_refusals < MAX_FLEX_REFUSALS:
+            if flex_refusals < MAX_FLEX_REFUSALS or not fallbacks.tier_kwargs:
                 raise
+            refusal = exc
         except BadRequestError as exc:
-            busy_refusals += 1
-            if exc.param != "background_options.continuation_id" or busy_refusals > 2:
+            if exc.param == "background_options.continuation_id" and busy_refusals < 2:
+                busy_refusals += 1
+                logger.warning("%s: continuation id refused %d times (%s)", what, busy_refusals, exc)
+                if busy_refusals == 1:
+                    time.sleep(10.0)
+                else:
+                    kwargs["extra_body"]["background_options"]["continuation_id"] = uuid.uuid4().hex
+                return create()
+            if not fallbacks.tier_kwargs or not (
+                    exc.param in ("service_tier", "background_options.completion_window")
+                    or kwargs.get("service_tier") == "flex" and exc.param is None and exc.code is None):
                 raise
-            logger.warning("%s: continuation id refused %d times (%s)", what, busy_refusals, exc)
-            if busy_refusals == 1:
-                time.sleep(10.0)
-            else:
-                kwargs["extra_body"]["background_options"]["continuation_id"] = uuid.uuid4().hex
-            return create()
-        logger.warning("%s: flex refused %d times, continuing on the default service tier",
-                       what, flex_refusals)
-        kwargs["service_tier"] = "default"
-        return client.responses.create(**kwargs)
+            refusal = exc
+        for tier_kwarg in TIER_KWARGS:
+            kwargs.pop(tier_kwarg, None)
+        kwargs.update(fallbacks.tier_kwargs.pop(0))
+        logger.warning("%s: service tier refused (%s), continuing with %s", what, refusal,
+                       {tier_kwarg: kwargs.get(tier_kwarg) for tier_kwarg in TIER_KWARGS})
+        return create()
 
     response = call_with_rate_limit_retry(
         create,
@@ -407,6 +432,7 @@ def run_responses_resolving_podman_shell(
     debug_dir: str | None = None,
     wrapper_request: JsonObject | None = None,
     parallel_tool_calls: bool = False,
+    fallbacks: TierFallbacks | None = None,
 ) -> object:
     """Drive ``responses.create`` in a loop until no pending function calls.
 
@@ -435,7 +461,8 @@ def run_responses_resolving_podman_shell(
         for server_error_retries in range(DEFAULT_TRANSIENT_API_RETRIES, -1, -1):
             abort_if_cancelled()
             with concurrency.slot("openai"):
-                resp = create_response(client, kwargs, what=what_label, verbose=verbose)
+                resp = create_response(client, kwargs, what=what_label, verbose=verbose,
+                                       fallbacks=fallbacks)
             if debug_dir:
                 conv_path = dump_response_debug_artifacts(
                     resp, kwargs, wrapper_request=wrapper_request,
@@ -513,12 +540,9 @@ def run_responses_resolving_podman_shell(
         tools = initial_kwargs.get("tools")
         if tools is not None:
             follow["tools"] = tools
-        st = previous_kwargs.get("service_tier")
-        if st is not None:
-            follow["service_tier"] = st
-        for background_key in ("background", "extra_body"):
-            if background_key in initial_kwargs:
-                follow[background_key] = initial_kwargs[background_key]
+        for tier_kwarg in TIER_KWARGS:
+            if tier_kwarg in previous_kwargs:
+                follow[tier_kwarg] = previous_kwargs[tier_kwarg]
         mtc = initial_kwargs.get("max_tool_calls")
         if mtc is not None:
             follow["max_tool_calls"] = mtc
@@ -846,23 +870,28 @@ class OpenAIReviewer(Reviewer):
         self.name = f"openai:{self.model}"
 
     def run(self, ctx: ReviewContext) -> dict[str, object]:
-        with ctx.pass_shells() as shells, self._background_options() as background_options:
-            return self._run(ctx, shells, background_options)
+        with ctx.pass_shells() as shells, self._service_tiers() as service_tiers:
+            return self._run(ctx, shells, service_tiers)
 
     @contextmanager
-    def _background_options(self) -> Iterator[JsonObject | None]:
-        completion_window = BACKGROUND_COMPLETION_WINDOWS.get(self.service_tier)
-        if completion_window is None:
-            yield None
+    def _service_tiers(self) -> Iterator[TierFallbacks]:
+        ladder = SERVICE_TIER_LADDERS.get(self.service_tier, (self.service_tier,))
+        window_tier = next((tier for tier in ladder if tier in BACKGROUND_COMPLETION_WINDOWS), None)
+        if window_tier is None:
+            yield TierFallbacks([{"service_tier": tier} for tier in ladder if tier is not None])
             return
+        completion_window = BACKGROUND_COMPLETION_WINDOWS[window_tier]
         with concurrency.PooledId(
                 f"openai-continuation.{self.model}.{completion_window}") as continuation_id:
-            yield {"completion_window": completion_window,
-                   "continuation_id": continuation_id.value}
+            background = {"service_tier": "default", "background": True, "extra_body": {
+                "background_options": {"completion_window": completion_window,
+                                       "continuation_id": continuation_id.value}}}
+            yield TierFallbacks(
+                [background if tier == window_tier else {"service_tier": tier} for tier in ladder])
 
     def _run(self, ctx: ReviewContext,
              shells: dict[str, podman_host.ContainerShellSession],
-             background_options: JsonObject | None) -> dict[str, object]:
+             service_tiers: TierFallbacks) -> dict[str, object]:
         args = self.args
         res = self.res
         client = res.client
@@ -937,12 +966,8 @@ class OpenAIReviewer(Reviewer):
             response_kwargs["reasoning"] = reasoning
         if args.max_tool_calls is not None:
             response_kwargs["max_tool_calls"] = args.max_tool_calls
-        if background_options is not None:
-            response_kwargs.update(
-                service_tier="default", background=True,
-                extra_body={"background_options": background_options})
-        elif self.service_tier is not None:
-            response_kwargs["service_tier"] = self.service_tier
+        if service_tiers.tier_kwargs:
+            response_kwargs.update(service_tiers.tier_kwargs.pop(0))
         pck = prompt_cache_key_for(self.role.name, ctx.request)
         if pck is not None:
             response_kwargs["prompt_cache_key"] = pck
@@ -976,12 +1001,13 @@ class OpenAIReviewer(Reviewer):
                     debug_dir=args.debug_response_dir if res.debug_dir_specified else None,
                     wrapper_request=ctx.request,
                     parallel_tool_calls=args.podman_parallel_tool_calls,
+                    fallbacks=service_tiers,
                 )
             else:
                 abort_if_cancelled()
                 with concurrency.slot("openai"):
-                    response = create_response(client, response_kwargs,
-                                               what="responses.create", verbose=args.verbose)
+                    response = create_response(client, response_kwargs, what="responses.create",
+                                               verbose=args.verbose, fallbacks=service_tiers)
         except Exception as exc:
             if args.verbose:
                 logger.debug("responses.create failed dt=%.3fs error=%s %s", time.monotonic() - create_started, type(exc).__name__, str(exc).replace("\n", " "))

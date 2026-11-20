@@ -53,8 +53,10 @@ from the loop in ``flex_fallback_extra_args``.
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Sequence
 from unittest import mock
 
@@ -66,6 +68,7 @@ import httpx  # noqa: E402
 from openai import APIConnectionError, BadRequestError, RateLimitError  # noqa: E402
 from openai.types.responses import ResponseError  # noqa: E402
 
+import concurrency  # noqa: E402
 import fairy  # noqa: E402
 import openai_common  # noqa: E402
 import openai_reviewer  # noqa: E402
@@ -121,7 +124,19 @@ def shell_call_response(response_id: str) -> mock.Mock:
         "arguments": '{"command": "true"}'}])
 
 
-def run_tool_rounds(client: object, initial_kwargs: dict[str, object]) -> None:
+def to_default() -> openai_reviewer.TierFallbacks:
+    return openai_reviewer.TierFallbacks([{"service_tier": "default"}])
+
+
+def bad_request(param: str | None, message: str) -> BadRequestError:
+    return BadRequestError(
+        message, response=httpx.Response(400, request=httpx.Request(
+            "POST", "https://api.openai.com/v1/responses")),
+        body={"message": message, "type": "invalid_request_error", "param": param, "code": None})
+
+
+def run_tool_rounds(client: object, initial_kwargs: dict[str, object],
+                    fallbacks: openai_reviewer.TierFallbacks | None = None) -> None:
     session = mock.Mock(spec=podman_host.ContainerShellSession)
     session.exec.return_value = podman_host.ExecResult(
         exit_code=0, stdout="", stderr="", duration_s=0.01,
@@ -133,7 +148,7 @@ def run_tool_rounds(client: object, initial_kwargs: dict[str, object]) -> None:
             shells={"x86_64": session}, machine_labels=("x86_64",),
             open_shell=lambda label: (session, ""),
             max_tool_rounds=10, max_shell_timeout_s=60.0,
-            what="test", verbose=False)
+            what="test", verbose=False, fallbacks=fallbacks)
 
 
 @mock.patch.object(openai_common.time, "sleep")
@@ -142,7 +157,7 @@ class FlexRefusalFallbackTests(unittest.TestCase):
         client = RefusingClient(*["flex_unavailable"] * (MAX_FLEX_REFUSALS + 2))
         kwargs = {"model": "gpt-x", "service_tier": "flex"}
         self.assertIs(ANSWER, openai_reviewer.create_response(
-            client, kwargs, what="test", verbose=False))
+            client, kwargs, what="test", verbose=False, fallbacks=to_default()))
         self.assertEqual(["flex"] * MAX_FLEX_REFUSALS + ["default"], client.sent_tiers)
         self.assertEqual([mock.call(300.0)] * (MAX_FLEX_REFUSALS - 1), sleep.call_args_list)
         self.assertEqual("default", kwargs["service_tier"])
@@ -150,7 +165,8 @@ class FlexRefusalFallbackTests(unittest.TestCase):
     def test_other_rate_limits_stay_on_flex(self, sleep: mock.Mock) -> None:
         client = RefusingClient(*["rate_limit_exceeded"] * 5)
         openai_reviewer.create_response(
-            client, {"model": "gpt-x", "service_tier": "flex"}, what="test", verbose=False)
+            client, {"model": "gpt-x", "service_tier": "flex"}, what="test", verbose=False,
+            fallbacks=to_default())
         self.assertEqual(["flex"] * 6, client.sent_tiers)
 
     def test_tool_rounds_after_a_fallback_stay_on_default(self, sleep: mock.Mock) -> None:
@@ -158,9 +174,48 @@ class FlexRefusalFallbackTests(unittest.TestCase):
             *["flex_unavailable"] * MAX_FLEX_REFUSALS,
             answers=[shell_call_response("r1"), shell_call_response("r2"), final_response("r3")],
             answers_before_refusals=1)
-        run_tool_rounds(client, {"model": "gpt-x", "service_tier": "flex"})
+        run_tool_rounds(client, {"model": "gpt-x", "service_tier": "flex"}, to_default())
         self.assertEqual(["flex"] * (1 + MAX_FLEX_REFUSALS) + ["default"] * 2,
                          client.sent_tiers)
+
+    def test_tiers_the_model_does_not_support_are_left_for_the_next_one(self, sleep: mock.Mock) -> None:
+        background = {"service_tier": "default", "background": True, "extra_body": {
+            "background_options": {"completion_window": "2h", "continuation_id": "0" * 32}}}
+        sent = []
+        answers = [
+            bad_request("service_tier", "This model does not support service_tier=flex. Use "
+                        "background=true with background_options.completion_window instead."),
+            bad_request("background_options.completion_window",
+                        "Background completion windows are not supported for this model."),
+            shell_call_response("r1"), final_response("r2")]
+
+        def create(**kwargs: object) -> object:
+            sent.append({key: kwargs[key] for key in openai_reviewer.TIER_KWARGS if key in kwargs})
+            answer = answers.pop(0)
+            if isinstance(answer, BadRequestError):
+                raise answer
+            return answer
+
+        client = mock.Mock()
+        client.responses.create.side_effect = create
+        with mock.patch.object(openai_reviewer, "abort_if_cancelled"):
+            run_tool_rounds(client, {"model": "gpt-x", "service_tier": "flex"},
+                            openai_reviewer.TierFallbacks([background, {"service_tier": "default"}]))
+        self.assertEqual([{"service_tier": "flex"}, background] + [{"service_tier": "default"}] * 2, sent)
+
+    def test_flex_refused_without_naming_a_parameter_is_left_too(self, sleep: mock.Mock) -> None:
+        client = mock.Mock()
+        client.responses.create.side_effect = [
+            bad_request(None, "Flex is not available for this model."), ANSWER]
+        kwargs = {"model": "gpt-x", "service_tier": "flex"}
+        self.assertIs(ANSWER, openai_reviewer.create_response(
+            client, kwargs, what="test", verbose=False, fallbacks=to_default()))
+        self.assertEqual("default", kwargs["service_tier"])
+        client.responses.create.side_effect = [bad_request(None, "Invalid request.")]
+        with self.assertRaises(BadRequestError):
+            openai_reviewer.create_response(
+                client, {"model": "gpt-x", "service_tier": "default"}, what="test", verbose=False,
+                fallbacks=to_default())
 
 
 @mock.patch.object(openai_common.time, "sleep")
@@ -217,12 +272,9 @@ class BackgroundResponseTests(unittest.TestCase):
         cancel_of(client).assert_called_once()
 
     def test_tool_rounds_leave_a_continuation_id_that_was_refused_as_busy_twice(self, sleep: mock.Mock) -> None:
-        message = "This continuation_id already has the maximum number of queued or running requests."
-        param = "background_options.continuation_id"
-        busy = BadRequestError(
-            message, response=httpx.Response(400, request=httpx.Request(
-                "POST", "https://api.openai.com/v1/responses")),
-            body={"message": message, "type": "invalid_request_error", "param": param, "code": None})
+        busy = bad_request(
+            "background_options.continuation_id",
+            "This continuation_id already has the maximum number of queued or running requests.")
         sent_ids = []
         answers = [busy, busy, shell_call_response("r1"), final_response("r2")]
 
@@ -249,6 +301,26 @@ class BackgroundResponseTests(unittest.TestCase):
         run_tool_rounds(client, {"model": "gpt-x", **background})
         for call in client.responses.create.call_args_list:
             self.assertEqual(background, {key: call.kwargs[key] for key in background})
+
+
+class ServiceTierLadderTests(unittest.TestCase):
+    def test_a_pass_starts_on_the_first_tier_of_its_ladder(self) -> None:
+        background = {"service_tier": "default", "background": True, "extra_body": {
+            "background_options": {"completion_window": "2h", "continuation_id": mock.ANY}}}
+        for service_tier, tier_kwargs in (
+                (None, []),
+                ("priority", [{"service_tier": "priority"}]),
+                ("flex", [{"service_tier": "flex"}, {"service_tier": "default"}]),
+                ("background-2h", [background]),
+                ("flex-2h", [{"service_tier": "flex"}, background, {"service_tier": "default"}])):
+            with self.subTest(service_tier=service_tier):
+                reviewer = openai_reviewer.OpenAIReviewer(
+                    SimpleNamespace(model="vendor/gpt-x", verbosity=None, service_tier=service_tier),
+                    resources=None)
+                with tempfile.TemporaryDirectory() as lock_root, mock.patch.object(
+                        concurrency, "default_cache_path", lambda name: Path(lock_root) / name), \
+                        reviewer._service_tiers() as service_tiers:
+                    self.assertEqual(tier_kwargs, service_tiers.tier_kwargs)
 
 
 class FlexFallbackExtraArgsTests(unittest.TestCase):

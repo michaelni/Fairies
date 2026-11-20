@@ -362,7 +362,7 @@ def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
             flex_refusals += 1
             if flex_refusals < MAX_FLEX_REFUSALS or not fallbacks.tier_kwargs:
                 raise
-            refusal = exc
+            refusal, log_refusal = exc, logger.warning
         except BadRequestError as exc:
             if exc.param == "background_options.continuation_id" and busy_refusals < 2:
                 busy_refusals += 1
@@ -377,12 +377,12 @@ def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
                     exc.param in ("service_tier", "background_options.completion_window")
                     or kwargs.get("service_tier") == "flex" and exc.param is None and exc.code is None):
                 raise
-            refusal = exc
+            refusal, log_refusal = exc, logger.info
         for tier_kwarg in TIER_KWARGS:
             kwargs.pop(tier_kwarg, None)
         kwargs.update(fallbacks.tier_kwargs.pop(0))
-        logger.warning("%s: service tier refused (%s), continuing with %s", what, refusal,
-                       {tier_kwarg: kwargs.get(tier_kwarg) for tier_kwarg in TIER_KWARGS})
+        log_refusal("%s: service tier refused (%s), continuing with %s", what, refusal,
+                    {tier_kwarg: kwargs.get(tier_kwarg) for tier_kwarg in TIER_KWARGS})
         return create()
 
     response = call_with_rate_limit_retry(

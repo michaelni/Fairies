@@ -197,7 +197,8 @@ class FlexRefusalFallbackTests(unittest.TestCase):
 
         client = mock.Mock()
         client.responses.create.side_effect = create
-        with mock.patch.object(openai_reviewer, "abort_if_cancelled"):
+        with mock.patch.object(openai_reviewer, "abort_if_cancelled"), \
+                self.assertNoLogs(openai_reviewer.logger, "WARNING"):
             run_tool_rounds(client, {"model": "gpt-x", "service_tier": "flex"},
                             openai_reviewer.TierFallbacks([background, {"service_tier": "default"}]))
         self.assertEqual([{"service_tier": "flex"}, background] + [{"service_tier": "default"}] * 2, sent)

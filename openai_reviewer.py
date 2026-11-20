@@ -330,9 +330,11 @@ def cancel_background_responses() -> None:
 class TierFallbacks:
     """What the requests of a review pass continue with when OpenAI refuses them.
 
-    tier_kwargs:  request kwargs of the service tiers still to try, in order
+    tier_kwargs:              request kwargs of the service tiers still to try, in order
+    replace_continuation_id:  returns the continuation id to use in place of a busy one
     """
     tier_kwargs: list[ResponseKwargs] = field(default_factory=list)
+    replace_continuation_id: Callable[[], str] = lambda: uuid.uuid4().hex
 
 
 def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
@@ -368,7 +370,8 @@ def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
                 if busy_refusals == 1:
                     time.sleep(10.0)
                 else:
-                    kwargs["extra_body"]["background_options"]["continuation_id"] = uuid.uuid4().hex
+                    kwargs["extra_body"]["background_options"]["continuation_id"] = (
+                        fallbacks.replace_continuation_id())
                 return create()
             if not fallbacks.tier_kwargs or not (
                     exc.param in ("service_tier", "background_options.completion_window")
@@ -887,7 +890,8 @@ class OpenAIReviewer(Reviewer):
                 "background_options": {"completion_window": completion_window,
                                        "continuation_id": continuation_id.value}}}
             yield TierFallbacks(
-                [background if tier == window_tier else {"service_tier": tier} for tier in ladder])
+                [background if tier == window_tier else {"service_tier": tier} for tier in ladder],
+                continuation_id.replace)
 
     def _run(self, ctx: ReviewContext,
              shells: dict[str, podman_host.ContainerShellSession],

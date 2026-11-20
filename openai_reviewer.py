@@ -70,7 +70,7 @@ from llm_review_api import (
     SchemaError,
 )
 from openai_common import (
-    DEFAULT_TRANSIENT_API_RETRIES,
+    DEFAULT_RATE_LIMIT_RETRIES,
     InputContentItem,
     JsonObject,
     ResponseKwargs,
@@ -459,17 +459,17 @@ def run_responses_resolving_podman_shell(
     the same conversation file.
 
     A background response that failed with a server error is requested
-    again, ``DEFAULT_TRANSIENT_API_RETRIES`` times at most. One that
-    failed for lack of flex capacity is requested again after the delay
-    OpenAI names, on the next service tier from its ``MAX_FLEX_REFUSALS``th
-    failure on.
+    again after a growing delay, ``DEFAULT_RATE_LIMIT_RETRIES`` times at
+    most. One that failed for lack of flex capacity is requested again
+    after the delay OpenAI names, on the next service tier from its
+    ``MAX_FLEX_REFUSALS``th failure on.
     """
     conv_path: str | None = None
     fallbacks = fallbacks or TierFallbacks()
 
     def create_and_dump(kwargs: ResponseKwargs, what_label: str) -> object:
         nonlocal conv_path
-        server_error_retries = DEFAULT_TRANSIENT_API_RETRIES
+        server_errors = 0
         flex_refusals = 0
         while True:
             abort_if_cancelled()
@@ -493,10 +493,13 @@ def run_responses_resolving_podman_shell(
                     fallbacks.move_to_next_tier(kwargs, what_label, resp.error.message)
                 else:
                     return resp
-            elif error_code == "server_error" and kwargs.get("background") and server_error_retries:
-                server_error_retries -= 1
-                logger.warning("%s: background response %s failed (%s), requesting it again",
-                               what_label, resp.id, resp.error.message)
+            elif (error_code == "server_error" and kwargs.get("background")
+                  and server_errors < DEFAULT_RATE_LIMIT_RETRIES):
+                retry_after = min(60.0, 2.0 ** server_errors)
+                server_errors += 1
+                logger.warning("%s: background response %s failed (%s), requesting it again in %.0fs",
+                               what_label, resp.id, resp.error.message, retry_after)
+                time.sleep(retry_after)
             else:
                 return resp
 

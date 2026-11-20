@@ -241,13 +241,16 @@ class BackgroundResponseTests(unittest.TestCase):
             code="server_error", message="An error occurred while processing your request.")
         for sent, background, answers in (
                 (2, True, [failed, final_response("resp_2")]),
-                (1 + openai_common.DEFAULT_TRANSIENT_API_RETRIES, True, [failed] * 9),
+                (1 + openai_common.DEFAULT_RATE_LIMIT_RETRIES, True, [failed] * 99),
                 (1, False, [failed])):
             with self.subTest(sent=sent, background=background):
                 client = mock.Mock()
                 client.responses.create.side_effect = answers
+                sleep.reset_mock()
                 run_tool_rounds(client, {"model": "gpt-x", "background": background})
                 self.assertEqual(sent, client.responses.create.call_count)
+                self.assertEqual([mock.call(delay) for delay in (1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 60.0)][:sent - 1],
+                                 sleep.call_args_list[:7])
 
     def test_tool_round_that_failed_for_lack_of_flex_capacity_is_requested_again_later(
             self, sleep: mock.Mock) -> None:

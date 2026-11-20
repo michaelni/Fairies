@@ -218,7 +218,7 @@ class HaltStopsSiblingReviewersTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.object(shell_tool, "HALT_FILE", f"{tmp}/halted"), \
                 mock.patch.object(podman_host, "pause_all_containers") as pause_all:
-            pr_review_wrapper.stop_containers_on_termination()
+            pr_review_wrapper.stop_containers_and_responses_on_termination()
             time.sleep(1.5)
             pause_all.assert_not_called()
             Path(tmp, "halted").touch()

@@ -117,7 +117,7 @@ class _FakeOpenAIClient:
 
 
 _module_patches = (
-    mock.patch.object(wrapper, "stop_containers_on_termination"),
+    mock.patch.object(wrapper, "stop_containers_and_responses_on_termination"),
     mock.patch.object(wrapper, "read_project_facts", return_value=""),
 )
 
@@ -714,7 +714,7 @@ class PodmanCleanupOnEarlyFailureTests(ContainerStateHarness, unittest.TestCase)
             mock.patch.object(wrapper, "open_review_container_shell",
                               side_effect=self._open_review),
             mock.patch.object(wrapper, "review_pr", side_effect=fake_review_pr),
-            mock.patch.object(wrapper, "stop_containers_on_termination") as watch,
+            mock.patch.object(wrapper, "stop_containers_and_responses_on_termination") as watch,
             mock.patch.object(wrapper.shell_tool, "HALT_FILE", None),
             mock.patch.object(
                 wrapper.sys, "argv",

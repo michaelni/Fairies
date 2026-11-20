@@ -1297,7 +1297,7 @@ def unattended_posting_block(review: Review, task: str) -> str | None:
     return None
 
 
-def stop_containers_on_termination() -> None:
+def stop_containers_and_responses_on_termination() -> None:
     """On SIGTERM, or when the parent process (fairy's worker) exits,
     remove every container and cancel every OpenAI background response
     this run started and exit with 143. Pause
@@ -1454,7 +1454,7 @@ def main() -> int:
         color=args.color,
     )
     concurrency.configure(args.concurrency)
-    stop_containers_on_termination()
+    stop_containers_and_responses_on_termination()
 
     # OPENAI_API_KEY is only required when an OpenAI backend actually runs.
     model_specs = [

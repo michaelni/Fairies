@@ -27,7 +27,7 @@
  * licensing of the file under the GNU General Public License version 2.
  */
 
-pr_review_wrapper.stop_containers_on_termination: a wrapper process removes
+pr_review_wrapper.stop_containers_and_responses_on_termination: a wrapper process removes
 its containers on SIGTERM and when its parent process exits."""
 
 import signal
@@ -55,7 +55,7 @@ def fake_podman(host, *args, timeout_s):
 podman_host._podman = fake_podman
 podman_host.default_cache_path = Path(sys.argv[1]).parent.joinpath
 podman_host.start_ephemeral_container(image="img", host=podman_host.RemoteHost("fairy@h"))
-pr_review_wrapper.stop_containers_on_termination()
+pr_review_wrapper.stop_containers_and_responses_on_termination()
 print("ready", flush=True)
 time.sleep(60)
 """

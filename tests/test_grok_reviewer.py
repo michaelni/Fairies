@@ -48,6 +48,7 @@ import podman_host
 import review_pipeline
 from cli_reviewer import CliAuthFailed
 from grok_reviewer import (
+    API_KEY_NAME,
     CREDENTIAL_NAME,
     GrokReviewer,
     GrokTurnFailed,
@@ -370,6 +371,26 @@ class GrokReviewerRunTests(unittest.TestCase):
         with self.assertRaises(GrokTurnFailed):
             self._run(reviewer=self._reviewer(grok_home=home),
                       stdout=json.dumps(result), returncode=1)
+        self.assertTrue(Path(home, CREDENTIAL_NAME).is_file())
+
+    def test_a_home_with_an_api_key_runs_on_it_instead_of_the_login(self) -> None:
+        home = _grok_home()
+        Path(home, API_KEY_NAME).write_text("dummy key\n", encoding="utf-8")
+        self._run(reviewer=self._reviewer(grok_home=home))
+        self.assertNotIn(CREDENTIAL_NAME, self.container.copied)
+        self.assertEqual("/grok-home", self.container.dest_dirs[API_KEY_NAME])
+        self.assertEqual(["sh", "-c"], self.container.cmd[:2])
+        self.assertEqual([f"/grok-home/{API_KEY_NAME}", "grok"], self.container.cmd[3:5])
+        self.assertNotIn("dummy key", f"{self.container.cmd} {self.container.env}")
+
+    def test_a_rejected_api_key_is_set_aside_and_the_login_kept(self) -> None:
+        home = _grok_home()
+        Path(home, API_KEY_NAME).write_text("dummy key\n", encoding="utf-8")
+        with self.assertRaises(CliAuthFailed), \
+                self.assertLogs(cli_reviewer.logger, "CRITICAL"):
+            self._run(reviewer=self._reviewer(grok_home=home),
+                      stdout=_NOT_SIGNED_IN_RESULT, returncode=1)
+        self.assertTrue(Path(home, API_KEY_NAME + ".invalid").is_file())
         self.assertTrue(Path(home, CREDENTIAL_NAME).is_file())
 
     def test_refreshed_credential_is_persisted_from_grok_home(self) -> None:

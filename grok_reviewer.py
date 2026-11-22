@@ -65,6 +65,7 @@ from common import JsonObject
 from llm_review_api import ProviderTurnFailed, quota_exhausted
 
 __all__ = [
+    "API_KEY_NAME",
     "CREDENTIAL_NAME",
     "GrokReviewer",
     "GrokTurnFailed",
@@ -81,6 +82,7 @@ GROK_EFFORTS = ("low", "medium", "high", "xhigh")
 
 CONTAINER_GROK_HOME = "/grok-home"
 CREDENTIAL_NAME = "auth.json"
+API_KEY_NAME = "api_key"
 AGENT_NAME = "agent.md"
 
 # The body of an agent definition is a template whose three delimiters
@@ -149,8 +151,9 @@ def result_event(jsonl: str) -> JsonObject | None:
 class GrokReviewer(CliReviewer):
     """One headless ``grok`` pass of a ``RoleSpec`` (see ``CliReviewer``).
 
-    grok specifics: ``auth.json`` and a ``config.toml`` naming the MCP
-    shell are copied into a private ``$GROK_HOME``; the prompt is the
+    grok specifics: ``auth.json``, or in its place an ``api_key`` file
+    that reaches grok as ``XAI_API_KEY``, and a ``config.toml`` naming the
+    MCP shell are copied into a private ``$GROK_HOME``; the prompt is the
     system prompt of an agent definition; the schema-forced answer is
     the ``structured_output`` of the ``result`` line.
     """
@@ -164,9 +167,11 @@ class GrokReviewer(CliReviewer):
     default_home = ".grok"
     image_binaries = ("grok",)
     home_help = (
-        f"Wrapper-side directory holding grok's {CREDENTIAL_NAME}, copied "
-        f"into the grok container. Default: grok's own ~/{default_home}.")
-    login_hint = f"run `grok login` and copy its {CREDENTIAL_NAME} to --grok-home"
+        f"Wrapper-side directory holding grok's {CREDENTIAL_NAME}, or an xAI "
+        f"API key in {API_KEY_NAME}, copied into the grok container. "
+        f"Default: grok's own ~/{default_home}.")
+    login_hint = (f"run `grok login` and copy its {CREDENTIAL_NAME} to --grok-home, "
+                  f"or put an xAI API key in {API_KEY_NAME} there")
     max_prompt_bytes = 300_000
     # The model catalog grok 1.0.44 fetched on 2026-10-01 gives grok-4.7 a
     # context window of 256000 tokens, and 100 KB of C source cost about
@@ -174,6 +179,12 @@ class GrokReviewer(CliReviewer):
     # tokens at that rate
     max_patch_bytes = 150_000
     max_bundle_bytes = 150_000
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)
+        api_key = self.credential_local.with_name(API_KEY_NAME)
+        if api_key.is_file():
+            self.credential_local = api_key
 
     def _stage(self, scratch: str, prompt: str, *, use_shell: bool,
                machine_labels: tuple[str, ...]) -> Staged:
@@ -200,6 +211,10 @@ class GrokReviewer(CliReviewer):
              "GROK_TELEMETRY_ENABLED": "false",
              "GROK_MANAGED_MCPS_ENABLED": "false"},
             "", [(agent, self.run_dir)])
+        if self.credential_local.name == API_KEY_NAME:
+            staged.cmd[:0] = [
+                "sh", "-c", 'XAI_API_KEY=$(cat "$0") && export XAI_API_KEY && exec "$@"',
+                self.credential_container_path]
         if not use_shell:
             return staged
         config = (

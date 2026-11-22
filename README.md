@@ -376,6 +376,9 @@ aside as `auth.json.invalid` until a human logs in again. Run nothing but
 the login on the wrapper host: a grok prompt sends the instruction files
 it finds there (`CLAUDE.md`, `AGENTS.md`) to xAI.
 
+To bill the xAI API instead of the subscription, put an API key in a file
+`api_key` in `--grok-home DIR`: it is used in place of `auth.json`.
+
 A run with a `grok:` reviewer gives every reviewer at most 150 KB of patch
 and 150 KB of source inline.
 

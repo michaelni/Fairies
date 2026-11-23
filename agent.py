@@ -98,6 +98,7 @@ from common import (OVERRIDE_EPILOG, add_file_log, add_grouped_help, attachment_
                     WATCH_FALLBACK_POLL_S, watch_paths)
 
 __all__ = ["main", "scan_pass", "send_pass", "ticket_postable",
+           "SCAN_REQUEST",
            "REASON_MERGED", "REASON_CLOSED_UNMERGED", "REASON_CLOSED"]
 
 logger = logging.getLogger(__name__)
@@ -1662,6 +1663,8 @@ def one_pass(db: filedb.Db, pr_ns: argparse.Namespace | None,
     log_summary(db)
 
 
+SCAN_REQUEST = "scan-request"
+SCAN_REQUEST_ACCEPTED = "scan-request-accepted"
 PASS_RETRY_S = 60.0
 FULL_PASS_S = 3600.0
 
@@ -1754,10 +1757,19 @@ def main() -> int:
         next_scan = time.monotonic() + args.loop * (
             secrets.SystemRandom().uniform(0.9, 1.1))
 
+    scan_request = db.root / "requests" / SCAN_REQUEST
+    scan_accepted = db.root / "requests" / SCAN_REQUEST_ACCEPTED
+
     def scan_due() -> bool | None:
-        """None until the next tick; then whether the due pass is a
-        full one (always without --loop, else hourly)."""
-        if time.monotonic() < next_scan:
+        """None until the next tick or scan request; then whether the
+        due pass is a full one (always without --loop, else hourly)."""
+        try:
+            scan_request.replace(scan_accepted)
+        except FileNotFoundError:
+            pass
+        else:
+            logger.info("the operator requested a forge scan")
+        if time.monotonic() < next_scan and not scan_accepted.exists():
             return None
         schedule_scan()
         return not args.loop or time.monotonic() >= next_full
@@ -1771,6 +1783,7 @@ def main() -> int:
                 schedule_scan()
             elif (full := scan_due()) is not None:
                 one_pass(db, pr_ns, issue_ns, args, full=full)
+                scan_accepted.unlink(missing_ok=True)
                 if full:
                     next_full = time.monotonic() + FULL_PASS_S
             elif any(consume_requests(db).values()):

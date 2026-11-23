@@ -2783,6 +2783,33 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
         self.send_pass.assert_called_once()
 
+    def request_scan_then_stop(self, stop_at_wait: int):
+        """A wait() that requests a scan on its first call and stops
+        the loop on call ``stop_at_wait``."""
+        waits = []
+
+        def wait(timeout=None):
+            waits.append(timeout)
+            if len(waits) == stop_at_wait:
+                raise _StopLoop()
+            if len(waits) == 1:
+                (self.db_root / "requests" / agent.SCAN_REQUEST).touch()
+        return wait
+
+    def test_a_scan_request_is_answered_before_the_next_tick(self) -> None:
+        with self.assertRaises(_StopLoop):
+            self.run_main("--loop 100", [None],
+                          wait=self.request_scan_then_stop(2))
+        self.assertEqual(self.calls, [True, False])
+        self.assertEqual(list((self.db_root / "requests").iterdir()), [])
+
+    def test_a_scan_request_survives_a_failed_pass(self) -> None:
+        with self.assertRaises(_StopLoop):
+            self.run_main("--loop 100", [None, RuntimeError("forge 500"),
+                                         None],
+                          wait=self.request_scan_then_stop(3))
+        self.assertEqual(self.calls, [True, False, False])
+
     def test_without_a_watch_the_operator_files_are_polled(self) -> None:
         waits = []
 

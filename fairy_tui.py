@@ -1109,7 +1109,8 @@ KEYMAP = (("q", "quit"), ("y", "apply"), ("Y", "post anyway"), ("s", "skip"),
           ("S", "snooze"), ("r", "rerun"), ("R", "+eval"),
           ("x", "drop"), ("o", "edit msg"), ("i", "note"),
           ("a", "filter"),
-          ("t", "sort"), ("p", "pause"), ("P", "hard pause"),
+          ("t", "sort"), ("f", "scan forge"),
+          ("p", "pause"), ("P", "hard pause"),
           ("m", "diff"), ("d", "logs diff"),
           ("b", "branch diff"),
           ("[/] {/}", "patch/hunk"), ("/", "search"), ("e/E", "export"),
@@ -2647,6 +2648,10 @@ class UILoop:
             self.toggle_pause()
         elif ks == "P":
             self.toggle_hard_pause()
+        elif ks == "f":
+            for _, db in self.model.sides:
+                (db.root / "requests" / agent.SCAN_REQUEST).touch()
+            logger.info("forge scan requested")
         elif ks == "c":
             self.tail.sink.alerts.clear()
             logger.info("alerts cleared")

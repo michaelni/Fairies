@@ -1594,6 +1594,14 @@ class PauseTests(DbCase):
         self.assertFalse(any(m.exists() for m in markers))
         self.assertNotIn("PAUSED", fairy_tui._plain(ui.stats_lines(80)))
 
+    def test_f_requests_a_forge_scan_of_every_repo(self) -> None:
+        make_ui(self.model).dispatch(Key("f"))
+        for db in (self.db, self.db2):
+            self.assertTrue(
+                (db.root / "requests" / agent.SCAN_REQUEST).exists())
+        self.model.poll()
+        self.assertEqual(self.keys(), [])
+
     def test_a_halted_side_is_announced_in_the_header(self) -> None:
         ui = make_ui(self.model)
         halt_marker.halt(halt_marker.path(self.db2.root),

@@ -184,6 +184,7 @@ ticket is adopted.
 | `b` | toggle the message pane's branch previews between the commits a persisted branch would publish and, for a force push, the range-diff against the published tip. |
 | `p` | pause: no new reviews start in any repo, running ones finish; `r` / `R` still queue. Stays in effect after the TUI quits; `p` again resumes. |
 | `P` | hard pause: SIGSTOP every agent/worker the launcher started, with their whole subprocess trees; `P` again resumes. Remote containers keep computing — only local processing freezes. Quitting while paused thaws first. |
+| `f` | scan the forge now for new or changed PRs and issues, in every repo. |
 | `c` | clear the alerts listed under the stats header. |
 | `[` / `]` | previous / next patch of the diff on screen — its files, for a merge diff, which has no commits. Acts on the focused pane, or on a diff pane while the focus is elsewhere; `3]` skips three. |
 | `{` / `}` | the same, by hunk. |

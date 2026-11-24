@@ -460,9 +460,11 @@ def run_responses_resolving_podman_shell(
 
     A background response that failed with a server error is requested
     again after a growing delay, ``DEFAULT_RATE_LIMIT_RETRIES`` times at
-    most. One that failed for lack of flex capacity is requested again
-    after the delay OpenAI names, on the next service tier from its
-    ``MAX_FLEX_REFUSALS``th failure on.
+    most. One with a completion window is first requested once without it,
+    as OpenAI can report a content flag on it as a server error; the next
+    rounds keep the window. One that failed for lack of flex capacity is
+    requested again after the delay OpenAI names, on the next service tier
+    from its ``MAX_FLEX_REFUSALS``th failure on.
     """
     conv_path: str | None = None
     fallbacks = fallbacks or TierFallbacks()
@@ -493,6 +495,10 @@ def run_responses_resolving_podman_shell(
                     fallbacks.move_to_next_tier(kwargs, what_label, resp.error.message)
                 else:
                     return resp
+            elif error_code == "server_error" and "extra_body" in kwargs:
+                logger.warning("%s: background response %s failed (%s), requesting it again "
+                               "without completion window", what_label, resp.id, resp.error.message)
+                kwargs = {key: value for key, value in kwargs.items() if key != "extra_body"}
             elif (error_code == "server_error" and kwargs.get("background")
                   and server_errors < DEFAULT_RATE_LIMIT_RETRIES):
                 retry_after = min(60.0, 2.0 ** server_errors)

@@ -135,14 +135,14 @@ def bad_request(param: str | None, message: str) -> BadRequestError:
 
 
 def run_tool_rounds(client: object, initial_kwargs: dict[str, object],
-                    fallbacks: openai_reviewer.TierFallbacks | None = None) -> None:
+                    fallbacks: openai_reviewer.TierFallbacks | None = None) -> object:
     session = mock.Mock(spec=podman_host.ContainerShellSession)
     session.exec.return_value = podman_host.ExecResult(
         exit_code=0, stdout="", stderr="", duration_s=0.01,
         stdout_truncated=False, stderr_truncated=False)
     with mock.patch.object(openai_reviewer, "response_to_debug_json",
                            side_effect=lambda rsp: rsp.dumped):
-        openai_reviewer.run_responses_resolving_podman_shell(
+        return openai_reviewer.run_responses_resolving_podman_shell(
             client, initial_kwargs=initial_kwargs,
             shells={"x86_64": session}, machine_labels=("x86_64",),
             open_shell=lambda label: (session, ""),
@@ -251,6 +251,36 @@ class BackgroundResponseTests(unittest.TestCase):
                 self.assertEqual(sent, client.responses.create.call_count)
                 self.assertEqual([mock.call(delay) for delay in (1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 60.0)][:sent - 1],
                                  sleep.call_args_list[:7])
+
+    def test_tool_round_that_failed_with_a_server_error_is_requested_again_without_window(
+            self, sleep: mock.Mock) -> None:
+        def failed(code: str) -> mock.Mock:
+            response = final_response("resp_failed")
+            response.status = "failed"
+            response.error = ResponseError.model_construct(code=code, message=code)
+            return response
+        background = {"service_tier": "default", "background": True, "extra_body": {
+            "background_options": {"completion_window": "2h", "continuation_id": "0" * 32}}}
+        without_window = {"service_tier": "default", "background": True}
+        flagged = failed("cyber_policy")
+        for answers, tiers_sent, result in (
+                ([failed("server_error"), flagged], [background, without_window], flagged),
+                ([shell_call_response("r1"), failed("server_error"), shell_call_response("r2"),
+                  final_response("r3")], [background, background, without_window, background], None)):
+            with self.subTest(tiers_sent=tiers_sent):
+                sent = []
+
+                def create(**kwargs: object) -> object:
+                    sent.append({key: kwargs[key] for key in openai_reviewer.TIER_KWARGS if key in kwargs})
+                    return answers.pop(0)
+
+                client = mock.Mock()
+                client.responses.create.side_effect = create
+                returned = run_tool_rounds(client, {"model": "gpt-x", **background})
+                self.assertEqual(tiers_sent, sent)
+                if result is not None:
+                    self.assertIs(result, returned)
+                sleep.assert_not_called()
 
     def test_tool_round_that_failed_for_lack_of_flex_capacity_is_requested_again_later(
             self, sleep: mock.Mock) -> None:

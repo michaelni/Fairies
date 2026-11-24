@@ -1170,11 +1170,12 @@ def copy_into_container(
     # 7 file sizes whose padding reached past a 32768 byte offset of the
     # stream; with -b 1 none of 131 sizes failed (observed 2026-10-02).
     tar_argv = ["tar", "-b", "1", "-C", str(local_path.parent), "-cf", "-", local_path.name]
-    cp_argv = handle.host.argv(["podman", "cp", "-", f"{handle.container_id}:{dest_dir}"])
+    cp_remote_argv = ["podman", "cp", "-", f"{handle.container_id}:{dest_dir}"]
     logger.info("copy into container id=%s file=%s -> %s",
                 handle.container_id[:12], local_path, dest_dir)
     for attempt in range(1, attempts + 1):
-        error = _pipe_tar_into_cp(tar_argv, cp_argv, timeout_s)
+        with pooled_connection(handle.host) as pooled:
+            error = _pipe_tar_into_cp(tar_argv, pooled.argv(cp_remote_argv), timeout_s)
         if error is None:
             return
         if attempt == attempts:

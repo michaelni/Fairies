@@ -65,6 +65,11 @@ SSH_PREFIX = [
 ]
 
 
+def setUpModule() -> None:
+    unittest.enterModuleContext(
+        mock.patch.object(lc, "_CONNECTIONS_POOLABLE", False))
+
+
 def _ssh(remote_cmd: str) -> list[str]:
     """Expected argv for a fixed-shape podman command run over HOST."""
     return [*SSH_PREFIX, remote_cmd]
@@ -129,6 +134,42 @@ class RemoteHostTests(unittest.TestCase):
         self.assertEqual(0, res.returncode)
         self.assertEqual(b"ok", res.stdout)
         self.assertEqual(_ssh("podman cp /m/.git cid:/work/.git"), run.call_args.args[0])
+
+    def test_run_on_remote_host_reuses_the_connection_of_an_ended_command(self) -> None:
+        with tempfile.TemporaryDirectory() as control_dir, \
+                mock.patch.object(lc, "_CONNECTIONS_POOLABLE", True), \
+                mock.patch.object(lc, "_SSH_CONTROL_DIR", Path(control_dir)), \
+                mock.patch.object(lc, "_idle_control_paths", {}), \
+                mock.patch.object(lc.subprocess, "run",
+                                  return_value=_completed(1)) as run:
+            lc.run_on_remote_host(HOST, "true")
+            lc.run_on_remote_host(HOST, "true")
+        first, second = (call.args[0] for call in run.call_args_list)
+        self.assertIn(f"ControlPath={control_dir}", "".join(first))
+        self.assertEqual(first, second)
+
+    def test_run_on_remote_host_closes_the_connection_of_a_killed_command(self) -> None:
+        with tempfile.TemporaryDirectory() as control_dir, \
+                mock.patch.object(lc, "_CONNECTIONS_POOLABLE", True), \
+                mock.patch.object(lc, "_SSH_CONTROL_DIR", Path(control_dir)), \
+                mock.patch.object(lc, "_idle_control_paths", {}), \
+                mock.patch.object(lc.subprocess, "run", side_effect=[
+                    subprocess.TimeoutExpired("ssh", 1.0), _completed(0),
+                    _completed(0)]) as run:
+            with self.assertRaises(lc.HostUnresponsive):
+                lc.run_on_remote_host(HOST, "sleep", "9")
+            lc.run_on_remote_host(HOST, "true")
+        killed, close, later = (call.args[0] for call in run.call_args_list)
+        self.assertEqual([*killed[:-2], "-O", "exit", "fairy@h"], close)
+        self.assertNotEqual(killed[:-2], later[:-2])
+
+    def test_pooled_connections_in_use_together_differ(self) -> None:
+        with tempfile.TemporaryDirectory() as control_dir, \
+                mock.patch.object(lc, "_CONNECTIONS_POOLABLE", True), \
+                mock.patch.object(lc, "_SSH_CONTROL_DIR", Path(control_dir)), \
+                mock.patch.object(lc, "_idle_control_paths", {}), \
+                lc.pooled_connection(HOST) as one, lc.pooled_connection(HOST) as other:
+            self.assertNotEqual(one.ssh_opts, other.ssh_opts)
 
     def test_capped_run_captures_both_streams(self) -> None:
         with mock.patch.object(lc.subprocess, "Popen",

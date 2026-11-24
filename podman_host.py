@@ -63,6 +63,7 @@ import fcntl
 import json
 import logging
 import math
+import os
 import queue
 import random
 import re
@@ -71,9 +72,10 @@ import subprocess
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import IO, Sequence
+from typing import IO, Iterator, Sequence
 
 from common import (JsonObject, default_cache_path, printable,
                     tagged_thread_name)
@@ -122,6 +124,58 @@ class RemoteHost:
 
     def argv(self, remote_argv: Sequence[str]) -> list[str]:
         return [*self.ssh_argv(), self.ssh_dest, shlex.join(remote_argv)]
+
+
+_SSH_CONTROL_DIR = default_cache_path("ssh")
+# Win32-OpenSSH has no ControlMaster
+# (https://github.com/PowerShell/Win32-OpenSSH/issues/405). A unix socket
+# path holds 103 bytes on the BSDs, 107 on Linux; the socket's 32 digit
+# name and separator take 33, the suffix ssh binds it under first 17
+# (muxserver_listen, https://github.com/openssh/openssh-portable/blob/V_9_6_P1/mux.c).
+# ssh splits an option value at whitespace and expands % and ${} in a
+# ControlPath (https://man.openbsd.org/ssh_config#ControlPath).
+_CONNECTIONS_POOLABLE = (os.name != "nt"
+                         and len(os.fsencode(_SSH_CONTROL_DIR)) <= 103 - 33 - 17
+                         and re.fullmatch(r"[\w/.+-]+", str(_SSH_CONTROL_DIR)) is not None)
+_idle_control_paths: dict[RemoteHost, list[str]] = {}
+_idle_control_paths_lock = threading.Lock()
+
+
+@contextmanager
+def pooled_connection(host: RemoteHost) -> Iterator[RemoteHost]:
+    """Yield ``host`` over an ssh connection that stays open for the next
+    caller and that no other caller uses meanwhile.
+
+    The yielded host is for one command, run to its end within the block.
+    """
+    if not _CONNECTIONS_POOLABLE:
+        yield host
+        return
+    with _idle_control_paths_lock:
+        idle = _idle_control_paths.setdefault(host, [])
+        control_path = idle.pop() if idle else None
+    logger.debug("ssh connection to %s: %s", host.ssh_dest,
+                 control_path or "none idle, opening one")
+    if control_path is None:
+        _SSH_CONTROL_DIR.mkdir(parents=True, exist_ok=True)
+        control_path = str(_SSH_CONTROL_DIR / uuid.uuid4().hex)
+    pooled = replace(host, ssh_opts=(
+        *host.ssh_opts, "-o", "ControlMaster=auto", "-o", "ControlPersist=60",
+        "-o", f"ControlPath={control_path}"))
+    try:
+        yield pooled
+    except BaseException:
+        # If the command was killed, its connection stays open while it runs on.
+        close_argv = [*pooled.ssh_argv(), "-O", "exit", host.ssh_dest]
+        with suppress(subprocess.SubprocessError, OSError):
+            closed = subprocess.run(close_argv, capture_output=True,
+                                    timeout=HOST_RESPONSE_MARGIN_S)
+            logger.debug("closed ssh connection cmd=%s rc=%d err=%s",
+                         shlex.join(close_argv), closed.returncode,
+                         printable(closed.stderr.decode("utf-8", "replace").strip()))
+        raise
+    with _idle_control_paths_lock:
+        idle.append(control_path)
 
 
 @dataclass(frozen=True)
@@ -511,13 +565,14 @@ def run_on_remote_host(
     """
     logged_cmd = _CONTAINER_ID_TAIL.sub("", f"{host.ssh_dest} {shlex.join(remote_argv)}")
     try:
-        if max_output_bytes is not None:
-            return _run_capture_capped(host.argv(remote_argv), timeout_s=timeout_s,
-                                       label="ssh", logged_cmd=logged_cmd,
-                                       max_output_bytes=max_output_bytes,
-                                       input_bytes=input_bytes)
-        return _run_capture(host.argv(remote_argv), timeout_s=timeout_s, label="ssh",
-                            logged_cmd=logged_cmd, input_bytes=input_bytes)
+        with pooled_connection(host) as pooled:
+            if max_output_bytes is not None:
+                return _run_capture_capped(pooled.argv(remote_argv), timeout_s=timeout_s,
+                                           label="ssh", logged_cmd=logged_cmd,
+                                           max_output_bytes=max_output_bytes,
+                                           input_bytes=input_bytes)
+            return _run_capture(pooled.argv(remote_argv), timeout_s=timeout_s, label="ssh",
+                                logged_cmd=logged_cmd, input_bytes=input_bytes)
     except subprocess.TimeoutExpired as exc:
         raise HostUnresponsive(
             f"{host.ssh_dest} did not answer within {timeout_s:.0f}s: "

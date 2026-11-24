@@ -56,7 +56,7 @@
 #               reasoning effort comes ONLY from the @suffix (bare = API default)
 #   PODMAN_SSH  ssh dest for the podman host   (e.g. fairy@podman-host)
 #   TREE        checkout to run fairy from     (default this repo)
-#   WRAPPER_EXTRA  extra wrapper args, e.g. "--extra-model zai:glm-5.3 --combine-model openai:gpt-5.4"
+#   WRAPPER_EXTRA  extra wrapper args, e.g. "--extra-model zai:glm-5.4 --combine-model openai:gpt-5.4"
 #   CONFIG_EXTRA  extra configurator args, e.g. "--llm-timeout 86400"
 #   DRY_RUN     non-empty writes each cell's config and stops before the
 #               agent runs, so a setup can be checked without spending tokens

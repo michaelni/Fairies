@@ -92,7 +92,7 @@ class AnthropicReviewer(Reviewer):
     defaults reach Anthropic; pass z.ai's Anthropic endpoint + ``ZAI_API_KEY``
     for GLM.
     ``name`` is the stable label recorded on the ``Review`` (e.g.
-    ``"anthropic:claude-opus-4"`` or ``"zai:glm-5.3"``).
+    ``"anthropic:claude-opus-4"`` or ``"zai:glm-5.4"``).
 
     ``effort`` is an ``ANTHROPIC_EFFORTS`` name controlling extended
     thinking; ``None`` (default) sends no ``thinking`` parameter so the

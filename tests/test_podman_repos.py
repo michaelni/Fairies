@@ -54,6 +54,11 @@ import podman_host as lc  # noqa: E402
 import podman_repos as lr  # noqa: E402
 
 
+def setUpModule() -> None:
+    unittest.enterModuleContext(
+        mock.patch.object(lc, "_CONNECTIONS_POOLABLE", False))
+
+
 def _completed(returncode: int, stdout: bytes = b"", stderr: bytes = b"") -> lc._CmdResult:
     return lc._CmdResult(returncode=returncode, stdout=stdout, stderr=stderr)
 

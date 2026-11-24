@@ -59,7 +59,7 @@ from typing import Sequence
 from common import dedup_with_suffix, sanitize_repo_name
 from git_util import get_repo_head_sha, git_push_refspecs
 from podman_host import (ContainerHandle, ContainerInfraError, RemoteHost,
-                         run_on_remote_host)
+                         pooled_connection, run_on_remote_host)
 
 logger = logging.getLogger(__name__)
 
@@ -225,7 +225,6 @@ def sync_repo_to_mirror(
     retry up to ``attempts`` times with a short random delay (a retry
     pushing SHAs the winner already placed succeeds as a no-op).
     """
-    ssh_command = shlex.join(host.ssh_argv())
     # scp-style URL admits no port; host.port rides in ssh_command.
     remote_url = f"{host.ssh_dest}:{spec.mirror_path}"
     dest_ref = f"{MIRROR_REF_PREFIX}/{spec.name}"
@@ -237,10 +236,12 @@ def sync_repo_to_mirror(
     t0 = time.monotonic()
     for attempt in range(1, attempts + 1):
         try:
-            git_push_refspecs(
-                spec.repo_root, remote_url, refspecs,
-                ssh_command=ssh_command, timeout_s=timeout_s, prune=True,
-            )
+            with pooled_connection(host) as pooled:
+                git_push_refspecs(
+                    spec.repo_root, remote_url, refspecs,
+                    ssh_command=shlex.join(pooled.ssh_argv()),
+                    timeout_s=timeout_s, prune=True,
+                )
             logger.info(
                 "synced repo name=%s head=%s dt=%.3fs attempts=%d",
                 spec.name, spec.head_sha[:12], time.monotonic() - t0, attempt,

@@ -120,16 +120,22 @@ def retag(name: str, old: str, new: str) -> str:
         else f"{name} ({new})".strip()
 
 
+def running_session(session: dict) -> tuple[str, str] | None:
+    """The session's name and messaging socket, None when it does not run."""
+    agents = subprocess.run(["claude", "agents", "--json"], capture_output=True, text=True, check=True)
+    sockets = os.path.dirname(session["socket"])
+    return next(((agent.get("name") or "", os.path.join(sockets, f"{agent['pid']}.sock"))
+                 for agent in json.loads(agents.stdout) if agent.get("sessionId") == session["id"]), None)
+
+
 def post(session: dict, text: str, resume: bool = False) -> bool:
     """Deliver ``text`` to the session as a user message. A session that
     no longer runs is resumed in the background to receive it when
     ``resume`` is set, else the message is only logged. Whether the
     session received it."""
     content = f'<cross-session-message from-name="watch_pr_review">\n{text}\n</cross-session-message>'
-    agents = subprocess.run(["claude", "agents", "--json"], capture_output=True, text=True, check=True)
-    pid = next((agent["pid"] for agent in json.loads(agents.stdout)
-                if agent.get("sessionId") == session["id"]), None)
-    if pid is None:
+    running = running_session(session)
+    if running is None:
         if not resume:
             log(f"session {session['id']} is not running, not delivered: {text.splitlines()[0]}")
             return False
@@ -137,8 +143,7 @@ def post(session: dict, text: str, resume: bool = False) -> bool:
         subprocess.run(["claude", "--bg", "--resume", session["id"], content], check=True,
                        cwd=session["cwd"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
         return True
-    send(os.path.join(os.path.dirname(session["socket"]), f"{pid}.sock"),
-         {"type": "user", "message": {"role": "user", "content": content}})
+    send(running[1], {"type": "user", "message": {"role": "user", "content": content}})
     return True
 
 

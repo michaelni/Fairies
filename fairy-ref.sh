@@ -51,7 +51,7 @@ FFMPEG_DB="$HOME/.fairy/db/gitea~ff~FFmpeg~FFmpeg"
     --verbose 2 \
     --prs \
     --patch-repo ffmpeg \
-    --triage-label 'important,enhancement,fix/bug,fix/regression,resolution/invalid,API,API major,needs sample,needs docs,needs testing,resolution/duplicate' \
+    --triage-label 'important,enhancement,fix/bug,fix/regression,small,resolution/invalid,API,API major,needs sample,needs docs,needs testing,resolution/duplicate' \
     --llm-review-cmd './pr_review_wrapper.py
         --repo-root ffmpeg
         --model openai:gpt-5.6@high

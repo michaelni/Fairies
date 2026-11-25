@@ -76,7 +76,7 @@ WRAP_TAIL="--use-vector-store-search --verbose --web-search live --max-tool-call
 
 FFMPEG_PR=(
     --patch-repo ffmpeg
-    --triage-label 'important,enhancement,fix/bug,fix/regression,resolution/invalid,API,API major,needs sample,needs docs,needs testing,resolution/duplicate'
+    --triage-label 'important,enhancement,fix/bug,fix/regression,small,resolution/invalid,API,API major,needs sample,needs docs,needs testing,resolution/duplicate'
     --llm-review-cmd "./pr_review_wrapper.py
         --repo-root ffmpeg
         --model $MODEL

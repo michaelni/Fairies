@@ -232,6 +232,7 @@ TRIAGE_LABEL_DEFINITIONS: dict[str, str] = {
     "enhancement": "should be set for PRs/issues that primarily add or request a feature",
     "fix/bug": "should be set for PRs that primarily fix a bug",
     "fix/regression": "should be set for PRs that fix a regression",
+    "small": "should be set for small PRs (guideline: less than 50 lines changed and no new module)",
     "API": "Introduces new API that warrants a minor bump",
     "API major": "Changes the API in a major way, needing a major bump",
     "needs sample": "if a bug is about a specific file that has not been provided. Or if a feature is about a new codec/format for which we do not have a media sample file, and none was provided. Do not ask for security related samples, these cannot be publically shared",

@@ -62,8 +62,10 @@ itself.
 
 It tags the session's name (watcher), in place of a (merged) tag.
 
-While it runs, ~/.fairy/watchers/<pr>~<session id> holds its
-details as JSON and ~/.fairy/watchers/log/pr-<pr>.log its log. Once
+While it runs, ~/.fairy/watchers/<pr>~<session id>~<pid> holds its
+details as JSON and ~/.fairy/watchers/log/pr-<pr>.log its log. It
+ends once that file is removed; a watcher started for the same PR and
+session removes it and takes over when the earlier one has ended. Once
 the PR is merged it runs the commands the session wrote into
 ~/.fairy/watchers/cleanup/<repo>~<pr>, one per line, without a shell;
 failed lines stay in the file and are reported to a running session.
@@ -73,6 +75,8 @@ from __future__ import annotations
 
 import argparse
 import atexit
+import contextlib
+import fcntl
 import itertools
 import json
 import os
@@ -366,14 +370,29 @@ def main() -> None:
     os.dup2(logfd, 2)
     os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    entry = args.registry / f"{number}~{session['id']}"
+    for earlier in args.registry.glob(f"{number}~{session['id']}~*"):
+        with contextlib.suppress(FileNotFoundError), open(earlier) as held_while_it_runs:
+            earlier.unlink()
+            log(f"waiting for watcher {earlier.name} to end")
+            fcntl.flock(held_while_it_runs, fcntl.LOCK_EX)
+    entry = args.registry / f"{number}~{session['id']}~{os.getpid()}"
+    registration = open(entry, "w")
+    fcntl.flock(registration, fcntl.LOCK_EX)
     atexit.register(entry.unlink, missing_ok=True)
 
     def register() -> None:
-        entry.write_text(json.dumps({"pr": args.pr, "branch": branch, "worktree": worktree,
-                                     "session": session["id"], "pid": os.getpid(),
-                                     "db_root": db and str(db.root), "commit": COMMIT}, indent=1))
+        registration.seek(0)
+        registration.truncate()
+        json.dump({"pr": args.pr, "branch": branch, "worktree": worktree, "session": session["id"],
+                   "pid": os.getpid(), "db_root": db and str(db.root), "commit": COMMIT}, registration, indent=1)
+        registration.flush()
 
+    def end_when_unregistered() -> None:
+        if not entry.exists():
+            log(f"{entry} is gone, done")
+            sys.exit(0)
+
+    end_when_unregistered()
     register()
     running = running_session(session)
     if running and not tagged(running[0], "watcher"):
@@ -384,6 +403,7 @@ def main() -> None:
     while db is None and time.monotonic() < deadline:
         log(f"no fairy db knows PR {number} yet, waiting for the scan")
         time.sleep(args.interval)
+        end_when_unregistered()
         if db := known_db():
             branch = args.branch or head_branch(db, number)
             if not local_tip(worktree, branch):
@@ -417,6 +437,7 @@ def main() -> None:
     handled.write_text(json.dumps(seen, indent=1))
     log(f"watching pr {number} in {db.root} for session {session['id']}, handled {seen}")
     while True:
+        end_when_unregistered()
         snapshot = db.get(filedb.ITEM_STATE, "pr", number) or {}
         login = login or fairy_login(db, number)
         if snapshot.get("state") in ("merged", "closed"):

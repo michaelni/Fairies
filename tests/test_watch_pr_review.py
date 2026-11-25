@@ -87,6 +87,16 @@ def _registered(registry: Path, but: int | None = None) -> dict:
     raise AssertionError(f"no watcher registered in {registry}")
 
 
+def _start(tmp: str, *options: str) -> None:
+    """Start a watcher of PR 7 for session 0000 in what _watcher() set up below ``tmp``."""
+    subprocess.run([sys.executable, str(SCRIPT), "--pr", "7", "--db-root", str(Path(tmp) / "db"),
+                    "--interval", "0.01", "--registry", str(Path(tmp) / "watchers"), *options],
+                   cwd=Path(tmp) / "repo", check=True, stdout=subprocess.DEVNULL,
+                   env={**os.environ, "PATH": f"{Path(tmp) / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                        "CLAUDE_CODE_SESSION_ID": "0000",
+                        "CLAUDE_CODE_MESSAGING_SOCKET": str(Path(tmp) / "socket")})
+
+
 @contextlib.contextmanager
 def _watcher(tmp: str, *options: str, session_name: str = "work (watcher)"):
     """Watch PR 7 for session 0000, running as ``session_name`` with
@@ -106,11 +116,7 @@ def _watcher(tmp: str, *options: str, session_name: str = "work (watcher)"):
     listing = json.dumps([{"sessionId": "0000", "name": session_name, "pid": SESSION_PID}])
     (fake_bin / "claude").write_text(f"#!/bin/sh\ncat <<'EOF'\n{listing}\nEOF\n")
     (fake_bin / "claude").chmod(0o755)
-    subprocess.run([sys.executable, str(SCRIPT), "--pr", "7", "--db-root", str(db.root), "--interval", "0.01",
-                    "--registry", str(registry), *options], cwd=repo, check=True, stdout=subprocess.DEVNULL,
-                   env={**os.environ, "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
-                        "CLAUDE_CODE_SESSION_ID": "0000",
-                        "CLAUDE_CODE_MESSAGING_SOCKET": str(Path(tmp) / "socket")})
+    _start(tmp, *options)
     try:
         yield registry, db
     finally:
@@ -197,6 +203,15 @@ class WatchPrReviewTests(unittest.TestCase):
             with _watcher(tmp, session_name="old work (PR merged)"), session_socket.accept()[0] as received:
                 self.assertEqual(json.loads(received.makefile().readline()),
                                  {"type": "control", "action": "rename", "name": "old work (watcher)"})
+
+    @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
+    def test_takes_over_from_the_earlier_watcher_of_the_pr_and_session(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, _watcher(tmp) as (registry, _):
+            earlier = _registered(registry)["pid"]
+            _start(tmp, "--branch", "renamed")
+            self.assertEqual(_registered(registry, but=earlier)["branch"], "renamed")
+            self.assertEqual(len(list(registry.glob("7~*"))), 1)
+            self.assertIn(f"7~0000~{earlier} is gone, done\n", (registry / "log" / "pr-7.log").read_text())
 
     @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
     def test_registers_the_commit_it_runs(self) -> None:

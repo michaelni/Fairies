@@ -88,11 +88,14 @@ def _registered(registry: Path, but: int | None = None) -> dict:
 @contextlib.contextmanager
 def _watcher(tmp: str, *options: str):
     """Watch PR 7 for session 0000 from a new repository below ``tmp``
-    with HEAD detached, for the PR's head branch work: the registry and the db."""
+    with HEAD detached at the PR's head, the tip of branch renamed, for
+    the PR's head branch work: the registry and the db."""
     repo, registry, db = Path(tmp) / "repo", Path(tmp) / "watchers", filedb.Db(Path(tmp) / "db")
     subprocess.run(["git", "init", "--quiet", "--initial-branch=work", str(repo)], check=True)
     _git(repo, "commit", "--quiet", "--allow-empty", "-m", "c")
     _git(repo, "checkout", "--quiet", "--detach")
+    _git(repo, "commit", "--quiet", "--allow-empty", "-m", "pushed")
+    _git(repo, "branch", "renamed")
     db.push(filedb.ITEM_STATE, "pr", "7", {"state": "open", "head_sha": _git(repo, "rev-parse", "HEAD"),
                                            "head_branch": "work"})
     subprocess.run([sys.executable, str(SCRIPT), "--pr", "7", "--db-root", str(db.root), "--interval", "0.01",
@@ -157,6 +160,17 @@ class WatchPrReviewTests(unittest.TestCase):
     def test_watches_the_local_branch_named_as_the_head_branch(self) -> None:
         with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, _watcher(tmp) as (registry, _):
             self.assertEqual(_registered(registry)["branch"], "work")
+
+    @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
+    def test_requests_the_review_of_the_pushed_branch_that_branch_option_names(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, \
+                _watcher(tmp, "--branch", "renamed") as (registry, db):
+            self.assertEqual(_registered(registry)["branch"], "renamed")
+            db.push("skipped", "pr", "7", {"reason": watch_pr_review.SETTLE_REASON})
+            deadline = time.monotonic() + 10
+            while not db.list_state("requests") and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(db.list_state("requests"), [("pr", "7s1")])
 
     @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
     def test_registers_the_commit_it_runs(self) -> None:

@@ -82,8 +82,8 @@ class WatcherStatusTests(unittest.TestCase):
             _git(repo, "branch", "pushed")
             _git(repo, "commit", "-qm", "unpushed", "--allow-empty")
             unpushed = _git(repo, "rev-parse", "master").strip()
-            _git(repo, "branch", "ff-ahead")
-            _git(repo, "branch", "ff-sent")
+            _git(repo, "branch", "ahead")
+            _git(repo, "branch", "sent")
             _git(repo, "update-ref", "refs/remotes/fork/ff-sent", unpushed)
             _git(repo, "worktree", "add", "--quiet", "-b", "elsewhere", str(Path(tmp) / "other"))
             db = filedb.Db(Path(tmp) / "db")
@@ -151,10 +151,10 @@ class WatcherStatusTests(unittest.TestCase):
                  "worktree"],
                 ["#1", "aaaaaaaa", "idle", "session stopped, moderate_issues unfixed", "current", "pushed",
                  str(repo)],
-                ["#2", "bbbbbbbb", "busy", f"push {pushed[:12]}...{unpushed[:12]}", "old 30a71c6c", "ff-ahead",
+                ["#2", "bbbbbbbb", "busy", f"push {pushed[:12]}...{unpushed[:12]}", "old 30a71c6c", "ahead",
                  str(repo)],
                 ["#4", "dddddddd", "idle", f"push {pushed[:12]}...missing", "old", "gone", str(repo)],
-                ["#5", "aaaaaaaa", "idle", "pushed, not yet seen by fairy", "old", "ff-sent", str(repo)],
+                ["#5", "aaaaaaaa", "idle", "pushed, not yet seen by fairy", "old", "sent", str(repo)],
                 ["#6", "jjjjjjjj", "idle", "waiting for fairy's scan", "old", "unseen", str(repo)],
                 ["#7", "mmmmmmmm", "working", "FIX major_issues", "old", "pushed", str(repo)],
                 ["#8", "mmmmmmmm", "working", f"blocked: elsewhere is checked out in {Path(tmp) / 'other'}",

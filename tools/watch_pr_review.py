@@ -35,7 +35,8 @@ Run it from the session, in the worktree of the PR's branch:
 
     <forgejo_fairy>/tools/watch_pr_review.py --pr PR
 
-The PR's local branch is the one named as the PR's head branch.
+The PR's local branch is the one named as the PR's head branch, or the
+one --branch names.
 
 It detaches at once, waits up to an hour for fairy's scan to see a PR
 it does not know yet, refusing a PR the scan has passed, and polls the
@@ -275,6 +276,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[1],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--pr", type=int, required=True, help="PR to watch")
+    ap.add_argument("--branch", help="the PR's local branch (default: the one named as the PR's head branch)")
     ap.add_argument("--db-root", type=Path,
                     help="filedb root holding the PR (default: searched below ~/.fairy/db)")
     ap.add_argument("--interval", type=float, default=30, help="poll period in seconds")
@@ -327,7 +329,7 @@ def main() -> None:
         if all(scan_passed(repo_db, number) for repo_db in repo_dbs):
             ap.error(f"fairy's scan will not see PR {number}, it stored later items over an hour "
                      f"ago in {', '.join(str(repo_db.root) for repo_db in repo_dbs)}")
-    branch = db and head_branch(db, number)
+    branch = args.branch or (db and head_branch(db, number))
     print(startup(db) if db else f"watch_pr_review.py waits for fairy's scan to see PR #{number} "
           f"and then reports here which paths it uses.", flush=True)
     if os.fork():
@@ -352,7 +354,7 @@ def main() -> None:
         log(f"no fairy db knows PR {number} yet, waiting for the scan")
         time.sleep(args.interval)
         if db := known_db():
-            branch = head_branch(db, number)
+            branch = args.branch or head_branch(db, number)
             register()
             post(session, startup(db))
     if db is None:

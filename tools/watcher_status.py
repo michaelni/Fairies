@@ -45,8 +45,8 @@ moderate or major issues as FIX while the session works on them and as
 session stopped once it does not. The watcher's code is current when
 the watcher started from the commit this tool runs from, else old with
 the commit it started from, -dirty when that had uncommitted changes.
-The local branch is the one named as the PR's head branch. On a
-terminal the lines are colored by status.
+The local branch is the one its watcher watches. On a terminal the
+lines are colored by status.
 
 The other sections list the sessions tagged watcher without a running
 watcher, with what the watcher logs say became of it; the sessions a
@@ -231,12 +231,13 @@ def main() -> None:
                              watcher["worktree"]))
             continue
         pr = snapshot(watcher["db_root"], str(watcher["pr"]))
-        branch = head_branch(filedb.Db(Path(watcher["db_root"])), str(watcher["pr"])) or watcher["branch"]
+        branch = watcher["branch"]
+        head = head_branch(filedb.Db(Path(watcher["db_root"])), str(watcher["pr"])) or branch
         local = subprocess.run(["git", "-C", watcher["worktree"], "rev-parse", "--verify", "--quiet",
                                 "refs/heads/" + branch], capture_output=True, text=True)
         tip = local.stdout.strip() or local.stderr.strip() or "missing"
         pushed = subprocess.run(["git", "-C", watcher["worktree"], "for-each-ref", "--points-at", tip,
-                                 f"refs/remotes/*/{branch}"], capture_output=True, text=True).stdout
+                                 f"refs/remotes/*/{head}"], capture_output=True, text=True).stdout
         checkout = subprocess.run(["git", "-C", watcher["worktree"], "for-each-ref", "--format=%(worktreepath)",
                                    "refs/heads/" + branch], capture_output=True, text=True).stdout.strip()
         review = head_review(filedb.Db(Path(watcher["db_root"])), str(watcher["pr"]), pr.get("head_sha"))

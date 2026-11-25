@@ -36,7 +36,7 @@ Run it from the session, in the worktree of the PR's branch:
     <forgejo_fairy>/tools/watch_pr_review.py --pr PR
 
 The PR's local branch is the one named as the PR's head branch, or the
-one --branch names.
+one --branch names; without that branch it does not watch.
 
 It detaches at once, waits up to an hour for fairy's scan to see a PR
 it does not know yet, refusing a PR the scan has passed, and polls the
@@ -330,6 +330,12 @@ def main() -> None:
             ap.error(f"fairy's scan will not see PR {number}, it stored later items over an hour "
                      f"ago in {', '.join(str(repo_db.root) for repo_db in repo_dbs)}")
     branch = args.branch or (db and head_branch(db, number))
+
+    def no_local_branch() -> str:
+        return f"PR {number} has no local branch {branch} in {worktree}; name its local branch with --branch"
+
+    if branch and not local_tip(worktree, branch):
+        ap.error(no_local_branch())
     print(startup(db) if db else f"watch_pr_review.py waits for fairy's scan to see PR #{number} "
           f"and then reports here which paths it uses.", flush=True)
     if os.fork():
@@ -355,6 +361,9 @@ def main() -> None:
         time.sleep(args.interval)
         if db := known_db():
             branch = args.branch or head_branch(db, number)
+            if not local_tip(worktree, branch):
+                post(session, no_local_branch())
+                sys.exit(no_local_branch())
             register()
             post(session, startup(db))
     if db is None:

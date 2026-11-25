@@ -172,6 +172,12 @@ class WatchPrReviewTests(unittest.TestCase):
                 time.sleep(0.01)
             self.assertEqual(db.list_state("requests"), [("pr", "7s1")])
 
+    @unittest.skipUnless(shutil.which("git"), "git required")
+    def test_refuses_a_pr_without_its_local_branch(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, \
+                self.assertRaises(subprocess.CalledProcessError), _watcher(tmp, "--branch", "gone"):
+            pass
+
     @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
     def test_registers_the_commit_it_runs(self) -> None:
         with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, _watcher(tmp) as (registry, _):

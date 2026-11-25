@@ -37,6 +37,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -52,6 +53,7 @@ import filedb  # noqa: E402
 import workset  # noqa: E402
 
 SCRIPT = REPO_ROOT / "tools" / "watch_pr_review.py"
+SESSION_PID = 1
 sys.path.insert(0, str(SCRIPT.parent))
 import watch_pr_review  # noqa: E402
 
@@ -86,8 +88,9 @@ def _registered(registry: Path, but: int | None = None) -> dict:
 
 
 @contextlib.contextmanager
-def _watcher(tmp: str, *options: str):
-    """Watch PR 7 for session 0000 from a new repository below ``tmp``
+def _watcher(tmp: str, *options: str, session_name: str = "work (watcher)"):
+    """Watch PR 7 for session 0000, running as ``session_name`` with
+    pid SESSION_PID, from a new repository below ``tmp``
     with HEAD detached at the PR's head, the tip of branch renamed, for
     the PR's head branch work: the registry and the db."""
     repo, registry, db = Path(tmp) / "repo", Path(tmp) / "watchers", filedb.Db(Path(tmp) / "db")
@@ -98,9 +101,15 @@ def _watcher(tmp: str, *options: str):
     _git(repo, "branch", "renamed")
     db.push(filedb.ITEM_STATE, "pr", "7", {"state": "open", "head_sha": _git(repo, "rev-parse", "HEAD"),
                                            "head_branch": "work"})
+    fake_bin = Path(tmp) / "bin"
+    fake_bin.mkdir()
+    listing = json.dumps([{"sessionId": "0000", "name": session_name, "pid": SESSION_PID}])
+    (fake_bin / "claude").write_text(f"#!/bin/sh\ncat <<'EOF'\n{listing}\nEOF\n")
+    (fake_bin / "claude").chmod(0o755)
     subprocess.run([sys.executable, str(SCRIPT), "--pr", "7", "--db-root", str(db.root), "--interval", "0.01",
                     "--registry", str(registry), *options], cwd=repo, check=True, stdout=subprocess.DEVNULL,
-                   env={**os.environ, "CLAUDE_CODE_SESSION_ID": "0000",
+                   env={**os.environ, "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
+                        "CLAUDE_CODE_SESSION_ID": "0000",
                         "CLAUDE_CODE_MESSAGING_SOCKET": str(Path(tmp) / "socket")})
     try:
         yield registry, db
@@ -177,6 +186,17 @@ class WatchPrReviewTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, \
                 self.assertRaises(subprocess.CalledProcessError), _watcher(tmp, "--branch", "gone"):
             pass
+
+    @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
+    def test_tags_the_session_watcher_in_place_of_merged(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, \
+                socket.socket(socket.AF_UNIX) as session_socket:
+            session_socket.bind(str(Path(tmp) / f"{SESSION_PID}.sock"))
+            session_socket.listen()
+            session_socket.settimeout(10)
+            with _watcher(tmp, session_name="old work (PR merged)"), session_socket.accept()[0] as received:
+                self.assertEqual(json.loads(received.makefile().readline()),
+                                 {"type": "control", "action": "rename", "name": "old work (watcher)"})
 
     @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
     def test_registers_the_commit_it_runs(self) -> None:

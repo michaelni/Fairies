@@ -60,6 +60,8 @@ or done. A push thereby gets its review without the settle wait or the
 operator's answer to that verdict, and nothing fairy would not review
 itself.
 
+It tags the session's name (watcher), in place of a (merged) tag.
+
 While it runs, ~/.fairy/watchers/<pr>~<session id> holds its
 details as JSON and ~/.fairy/watchers/log/pr-<pr>.log its log. Once
 the PR is merged it runs the commands the session wrote into
@@ -373,6 +375,11 @@ def main() -> None:
                                      "db_root": db and str(db.root), "commit": COMMIT}, indent=1))
 
     register()
+    running = running_session(session)
+    if running and not tagged(running[0], "watcher"):
+        name = retag(running[0], "merged", "watcher")
+        send(running[1], {"type": "control", "action": "rename", "name": name})
+        log(f"named session {session['id']} {name!r}")
     deadline = time.monotonic() + SCAN_WAIT
     while db is None and time.monotonic() < deadline:
         log(f"no fairy db knows PR {number} yet, waiting for the scan")

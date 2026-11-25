@@ -101,19 +101,12 @@ if str(REPO_ROOT) not in sys.path:
 
 import filedb  # noqa: E402
 from llm_review_api import ISSUE_CLASSIFICATIONS  # noqa: E402
-from watch_pr_review import COMMIT, head_branch, send  # noqa: E402
+from watch_pr_review import COMMIT, head_branch, retag, send, tagged  # noqa: E402
 
 STATUS_COLORS = {"blocked:": "\033[1;97;41m", "session": "\033[1;97;41m", "FIX": "\033[1;31m",
                  "push": "\033[33m", "ok": "\033[32m"}
 
-WATCHER_TAG = re.compile(r"\([^)]*\bwatchers?\b[^)]*\)", re.I)
 WATCHING = re.compile(r"watching pr (\d+) in (\S+) for session (\S+),")
-
-
-def tagged(name: str, tag: str) -> bool:
-    """Whether the session ``name`` carries ``tag``, singular or plural,
-    as a word in parentheses."""
-    return re.search(rf"\([^)]*\b{tag}s?\b", name, re.I) is not None
 
 
 def tag_merged(config_dir: Path, session: dict) -> str:
@@ -127,7 +120,7 @@ def tag_merged(config_dir: Path, session: dict) -> str:
         peer = json.loads((config_dir / "sessions" / f"{session.get('pid')}.json").read_text())
         if peer["sessionId"] != session["sessionId"]:
             return name
-        merged = WATCHER_TAG.sub("(merged)", name) if tagged(name, "watcher") else f"{name} (merged)".strip()
+        merged = retag(name, "watcher", "merged")
         send(peer["messagingSocketPath"], {"type": "control", "action": "rename", "name": merged})
     except (OSError, ValueError, KeyError):
         return name

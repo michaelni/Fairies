@@ -107,6 +107,19 @@ def send(messaging_socket: str, message: dict) -> None:
         sock.sendall(json.dumps(message).encode() + b"\n")
 
 
+def tagged(name: str, tag: str) -> bool:
+    """Whether the session ``name`` carries ``tag``, singular or plural,
+    as a word in parentheses."""
+    return re.search(rf"\([^)]*\b{tag}s?\b", name, re.I) is not None
+
+
+def retag(name: str, old: str, new: str) -> str:
+    """The session ``name`` with its ``old`` tag replaced by (``new``),
+    or with (``new``) appended when it carries none."""
+    return re.sub(rf"\([^)]*\b{old}s?\b[^)]*\)", f"({new})", name, flags=re.I) if tagged(name, old) \
+        else f"{name} ({new})".strip()
+
+
 def post(session: dict, text: str, resume: bool = False) -> bool:
     """Deliver ``text`` to the session as a user message. A session that
     no longer runs is resumed in the background to receive it when

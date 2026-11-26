@@ -207,6 +207,9 @@ class ExecResult:
 
 
 HOST_RESPONSE_MARGIN_S = 30.0
+# ssh exits with the remote command's status, or with 255 if an error
+# occurred (https://man.openbsd.org/ssh#EXIT_STATUS).
+SSH_ERROR_EXIT = 255
 CONTAINER_EXEC_OUTPUT_CAP = 1 << 20
 
 # The legitimate agent has at most one response in flight; blocking the
@@ -228,7 +231,8 @@ class ContainerShellError(ContainerInfraError):
 
 
 class HostUnresponsive(ContainerInfraError):
-    """A control command on a host did not complete within its timeout."""
+    """A control command on a host did not complete within its timeout,
+    or ssh cannot reach the host."""
 
 
 class ContainerShellSession:
@@ -561,22 +565,38 @@ def run_on_remote_host(
     output stream and fails closed on overrun (``ContainerInfraError``)
     -- for commands whose output an untrusted container controls.
     ``input_bytes`` is the command's stdin. Raises ``HostUnresponsive``
-    when the command does not complete within ``timeout_s``.
+    when the command does not complete within ``timeout_s`` or ssh
+    cannot reach the host.
     """
     logged_cmd = _CONTAINER_ID_TAIL.sub("", f"{host.ssh_dest} {shlex.join(remote_argv)}")
     try:
         with pooled_connection(host) as pooled:
             if max_output_bytes is not None:
-                return _run_capture_capped(pooled.argv(remote_argv), timeout_s=timeout_s,
-                                           label="ssh", logged_cmd=logged_cmd,
-                                           max_output_bytes=max_output_bytes,
-                                           input_bytes=input_bytes)
-            return _run_capture(pooled.argv(remote_argv), timeout_s=timeout_s, label="ssh",
-                                logged_cmd=logged_cmd, input_bytes=input_bytes)
+                result = _run_capture_capped(pooled.argv(remote_argv), timeout_s=timeout_s,
+                                             label="ssh", logged_cmd=logged_cmd,
+                                             max_output_bytes=max_output_bytes,
+                                             input_bytes=input_bytes)
+            else:
+                result = _run_capture(pooled.argv(remote_argv), timeout_s=timeout_s,
+                                      label="ssh", logged_cmd=logged_cmd,
+                                      input_bytes=input_bytes)
     except subprocess.TimeoutExpired as exc:
         raise HostUnresponsive(
             f"{host.ssh_dest} did not answer within {timeout_s:.0f}s: "
             f"{shlex.join(remote_argv)}") from exc
+    if result.returncode == SSH_ERROR_EXIT and not _ssh_reaches(host):
+        raise HostUnresponsive(
+            f"ssh cannot reach {host.ssh_dest}: {result.stderr_text}")
+    return result
+
+
+def _ssh_reaches(host: RemoteHost) -> bool:
+    try:
+        return _run_capture(host.argv(["true"]), timeout_s=HOST_RESPONSE_MARGIN_S,
+                            label="ssh", logged_cmd=f"{host.ssh_dest} true",
+                            input_bytes=None).returncode != SSH_ERROR_EXIT
+    except subprocess.TimeoutExpired:
+        return False
 
 
 def _podman(host: RemoteHost, *args: str, timeout_s: float = 60.0) -> _CmdResult:

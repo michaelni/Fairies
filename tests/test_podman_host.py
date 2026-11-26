@@ -135,6 +135,30 @@ class RemoteHostTests(unittest.TestCase):
         self.assertEqual(b"ok", res.stdout)
         self.assertEqual(_ssh("podman cp /m/.git cid:/work/.git"), run.call_args.args[0])
 
+    def test_run_on_remote_host_raises_host_unresponsive_when_ssh_cannot_connect(self) -> None:
+        no_route = _completed(
+            255, stderr=b"ssh: connect to host h port 22: No route to host")
+        with mock.patch.object(lc.subprocess, "run", return_value=no_route) as run:
+            with self.assertRaisesRegex(
+                    lc.HostUnresponsive,
+                    "^ssh cannot reach fairy@h: ssh: connect to host h port 22: "
+                    "No route to host$"):
+                lc.run_on_remote_host(HOST, "podman", "image", "exists", "img")
+        self.assertEqual(_ssh("true"), run.call_args.args[0])
+
+    def test_run_on_remote_host_returns_a_255_exit_of_a_reachable_host(self) -> None:
+        with mock.patch.object(lc.subprocess, "run", side_effect=[
+                _completed(255), _completed(0)]):
+            res = lc.run_on_remote_host(HOST, "podman", "exec", "cid", "git", "push")
+        self.assertEqual(255, res.returncode)
+
+    def test_run_on_remote_host_raises_host_unresponsive_when_the_probe_times_out(self) -> None:
+        with mock.patch.object(lc.subprocess, "run", side_effect=[
+                _completed(255), subprocess.TimeoutExpired("ssh", 30.0)]), \
+                self.assertLogs(lc.logger, level="ERROR"):
+            with self.assertRaisesRegex(lc.HostUnresponsive, "^ssh cannot reach fairy@h: "):
+                lc.run_on_remote_host(HOST, "podman", "image", "exists", "img")
+
     def test_run_on_remote_host_reuses_the_connection_of_an_ended_command(self) -> None:
         with tempfile.TemporaryDirectory() as control_dir, \
                 mock.patch.object(lc, "_CONNECTIONS_POOLABLE", True), \

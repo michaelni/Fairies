@@ -130,7 +130,7 @@ _STATE_DISP = {"awaiting-approver": "merge-ready*"}
 _CLEAR_KEYS = {"reviewed": "s/S skip, x drops", "queued": "x cancels",
                "llm": "x cancels", "merge-ready": "x drops",
                "ci-blocked": "x drops", "awaiting-approver": "x drops",
-               "error": "r retries, x drops",
+               "error": "s skips, r retries, x drops",
                INVALID: "fix or delete the file by hand"}
 _REVIEWER_PROGRESS_GLYPH = {"pending": ".", "running": "o", "done": "O",
                             "failed": "x"}
@@ -788,8 +788,9 @@ class Model:
                 logger.info("requested %s of %s", "a fresh review" if count == 1
                             else f"{count} sample evaluations", label)
                 self.seen_live.add(key)
-            elif action in ("apply", "apply-force", "skip") \
-                    and _unacknowledged(item):
+            elif _unacknowledged(item) and (
+                    action in ("apply", "apply-force")
+                    or action == "skip" and item.state != "error"):
                 if not db.try_move(item.state, item.state, item.kind, item.number,
                                    mutate=lambda d: _acknowledge(item, d)):
                     logger.info("%s changed under the cursor; not acknowledged",
@@ -838,6 +839,7 @@ class Model:
                         # no timestamps: the next scan reconsiders it
                         d.pop("llm_at", None)
                         d.pop("snoozed_at", None)
+                        d.pop("unacknowledged_post_at", None)
 
                 if not db.try_move(item.state, dst, item.kind, item.number,
                                    mutate=mutate):
@@ -1704,7 +1706,8 @@ class UILoop:
                  if data.get("unacknowledged_post_at") else
                  ("failed" if item.state == "error" else item.state)
                  + " by the agent")
-                + " — y or s acknowledges")[:width])])
+                + (" — y acknowledges, s skips" if item.state == "error"
+                   else " — y or s acknowledges"))[:width])])
         if data.get("vetting"):
             vetting = data["vetting"]
             head += tui_core.wrap(

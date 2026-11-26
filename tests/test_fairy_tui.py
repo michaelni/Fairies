@@ -292,7 +292,7 @@ class PollTests(DbCase):
 
     def test_acknowledging_waits_for_the_scans_transition(self) -> None:
         """The scan moves error/ to queued/ under the item's transition
-        lock; an s pressed meanwhile must see the move, not write the
+        lock; a y pressed meanwhile must see the move, not write the
         error/ ticket back beside the queued/ one."""
         self.db.push("error", "pr", "5", {"error": "boom"})
         self.model.poll()
@@ -316,7 +316,7 @@ class PollTests(DbCase):
                 time.sleep(0.2)
                 return real_datetime.now(tz)
         with mock.patch.object(fairy_tui, "datetime", Clock):
-            self.model.act("skip")
+            self.model.act("apply")
         scan.join()
         self.assertIsNone(self.db.get("error", "pr", "5"))
         self.assertEqual(self.db.find("pr", "5"), "queued")
@@ -327,7 +327,7 @@ class PollTests(DbCase):
         with self.model.lock:
             self.model.filter_mode = "review"
         self.assertIn((R1, "5"), self.keys())
-        self.model.act("skip")
+        self.model.act("apply")
         self.assertTrue(self.db.get("error", "pr", "5")["acknowledged_at"])
         self.model = fairy_tui.Model([(R1, self.db), (R2, self.db2)])
         self.model.poll()
@@ -335,6 +335,18 @@ class PollTests(DbCase):
         with self.model.lock:
             self.model.filter_mode = "actionable"
         self.assertIn((R1, "5"), self.keys())
+
+    def test_s_skips_an_error_in_one_press(self) -> None:
+        self.db.push("error", "pr", "5", {
+            "error": "boom", "llm_at": "2026-07-21T00:00:00+00:00",
+            "unacknowledged_post_at": "2026-07-20T00:00:00+00:00"})
+        self.model.poll()
+        self.model.act("skip")
+        self.assertIsNone(self.db.get("error", "pr", "5"))
+        ticket = self.db.get("skipped", "pr", "5")
+        self.assertEqual(ticket["reason"], "operator skip")
+        self.assertNotIn("llm_at", ticket)
+        self.assertNotIn("unacknowledged_post_at", ticket)
 
     def test_operator_skips_and_snoozes_need_no_acknowledgement(self) -> None:
         operator_skip = verdict(5, reason="operator skip")
@@ -1652,7 +1664,7 @@ class DetailTests(DbCase):
                                                "acknowledged_at": "2026-01-01T00:00:00+00:00"})
         self.model.filter_mode = "actionable"
         self.model.poll()
-        self.assertIn("state error (r retries, x drops)", self._detail_text())
+        self.assertIn("state error (s skips, r retries, x drops)", self._detail_text())
 
     def test_a_cross_reference_line_names_the_mentioning_item(self) -> None:
         self.db.push("reviewed", "pr", "5", verdict(5, discussion=[

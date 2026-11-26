@@ -308,6 +308,13 @@ class VetReviewTests(unittest.TestCase):
         self.assertIs(True, out["hold_for_human_inspection"])
         self.assertEqual("vet stage failed: RuntimeError: boom", out["reason"])
 
+    def test_a_container_infra_failure_is_raised(self) -> None:
+        failure = ContainerInfraError(
+            "remote-local 'podman cp fairy-mirrors/ffmpeg.git "
+            "b471a9ebc92b:/work/ffmpeg/.git' failed (rc=125)")
+        with self.assertRaises(ContainerInfraError):
+            review_pipeline.vet_review(_FakeVetter(failure), _ctx())
+
     def test_a_provider_ended_turn_is_retried(self) -> None:
         verdict = {"hold_for_human_inspection": False, "reason": "r"}
         capacity = CodexTurnFailed(

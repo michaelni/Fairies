@@ -68,6 +68,7 @@ from openai_reviewer import (
     OpenAIResources,
     OpenAIReviewer,
 )
+from podman_host import ContainerInfraError
 
 __all__ = [
     "make_reviewer",
@@ -280,12 +281,15 @@ def run_triage(triager: Reviewer, ctx: ReviewContext) -> dict[str, object] | Non
 
 def vet_review(vetter: Reviewer, ctx: ReviewContext) -> dict[str, object]:
     """Run the vetter role over ``ctx``, retrying provider-ended turns.
-    A run that fails holds the verdict for human inspection with the
-    failure as its reason."""
+    A container infrastructure failure is raised; any other failure
+    holds the verdict for human inspection with the failure as its
+    reason."""
     try:
         result = review_with_turn_retries(
             vetter, ctx, TURN_FAILED_VETTER_ATTEMPTS,
             lambda reviewer, ctx: reviewer.run(ctx))
+    except ContainerInfraError:
+        raise
     except Exception as exc:
         logger.warning("vet stage failed with %s: %s", type(exc).__name__,
                        str(exc).replace("\n", " "))

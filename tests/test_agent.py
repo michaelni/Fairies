@@ -3135,8 +3135,8 @@ class SettleHoursTests(AgentCase):
             self.assertEqual(self.ns.settle_hours, {})
             self.scan([make_pr(1)], full=False)
             self.assertEqual(self.ns.settle_hours, {})
-            self.scan([make_pr(1)])
+            self.scan([make_pr(1)], writers=["carol"])
         self.assertEqual(self.ns.settle_hours, {"alice": 48.0})
         landed.assert_called_once_with(self.db, Path("mirror"),
                                        NOW - timedelta(days=60))
-        hours.assert_called_once_with(self.db, "fairy", {"p1"})
+        hours.assert_called_once_with(self.db, "fairy", {"p1"}, ["carol"])

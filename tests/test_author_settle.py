@@ -68,12 +68,20 @@ class SettleHoursTests(unittest.TestCase):
         self.db.push("items", "pr", "4", pr("bob", "closed", 12, ["p5", "p6"]))
         self.db.push("items", "pr", "5", pr("carol", "open", 7, ["p7"]))
         self.db.push("items", "issue", "6", {"author": "bob", "discussion": []})
-        hours = author_settle.settle_hours(self.db, FAIRY, {"p2", "p3", "p5"})
+        hours = author_settle.settle_hours(self.db, FAIRY, {"p2", "p3", "p5"}, ())
         self.assertEqual(hours, {"alice": 12.0, "bob": 48.0})
         # Without p2/p3 on master alice has one landed PR: 24/2 = 12;
         # bob's PR landed whole: 12/2 = 6, below every step.
-        self.assertEqual(author_settle.settle_hours(self.db, FAIRY, {"p5", "p6"}),
+        self.assertEqual(author_settle.settle_hours(self.db, FAIRY, {"p5", "p6"}, ()),
                          {"alice": 48.0})
+
+    def test_committer_steps_are_twice_as_high(self) -> None:
+        self.db.push("items", "pr", "1", pr("alice", "open", 23, ["p1"]))
+        self.db.push("items", "pr", "2", pr("bob", "open", 16, ["p2"]))
+        self.db.push("items", "pr", "3", pr("carol", "open", 15, ["p3"]))
+        self.assertEqual(
+            author_settle.settle_hours(self.db, FAIRY, set(), {"alice", "bob", "carol"}),
+            {"alice": 24.0, "bob": 12.0})
 
 
 if __name__ == "__main__":

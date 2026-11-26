@@ -1074,7 +1074,8 @@ def scan_pass(db: filedb.Db, pr_ns: argparse.Namespace | None,
                     ns.settle_hours = author_settle.settle_hours(
                         db, reviewer, set(pr_landing.forge_commits(
                             db, ns.patch_repo,
-                            now - timedelta(days=2 * ns.scan_closed_days))[1].values()))
+                            now - timedelta(days=2 * ns.scan_closed_days))[1].values()),
+                        (db.read(db.root / WRITE_ACCESS_DOC) or {}).get("logins", ()))
                 except Exception:
                     logger.exception("%s: settle hours kept from the last pass", kind)
             cutoff = listing_cutoff(

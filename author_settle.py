@@ -44,23 +44,28 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
+from collections.abc import Collection
 
 import filedb
 
-__all__ = ["REVIEWS_PER_LANDED_STEPS", "settle_hours"]
+__all__ = ["COMMITTER_RATIO_FACTOR", "REVIEWS_PER_LANDED_STEPS", "settle_hours"]
 
 logger = logging.getLogger(__name__)
 
 REVIEWS_PER_LANDED_STEPS = ((12, 48.0), (10, 24.0), (8, 12.0))
+COMMITTER_RATIO_FACTOR = 2
 
 
-def settle_hours(db: filedb.Db, reviewer: str, landed: set[str]) -> dict[str, float]:
+def settle_hours(db: filedb.Db, reviewer: str, landed: set[str],
+                 committers: Collection[str]) -> dict[str, float]:
     """Hours a push or reply by an author must settle before a re-review.
 
     db:       the db whose items store holds the pull requests
     reviewer: fairy's forge login; her reviews and comments are counted
     landed:   patch-ids on the forge's branches; a pull request has
               landed when the forge merged it or all its patch-ids are in here
+    committers: logins with write access to the repository; their steps
+              are COMMITTER_RATIO_FACTOR times as high
     returns:  {author: hours} for every author whose reviews per landed
               pull request plus one reach a REVIEWS_PER_LANDED_STEPS ratio
     """
@@ -80,8 +85,9 @@ def settle_hours(db: filedb.Db, reviewer: str, landed: set[str]) -> dict[str, fl
     hours: dict[str, float] = {}
     for author, count in reviews.items():
         ratio = count / (landed_prs[author] + 1)
+        factor = COMMITTER_RATIO_FACTOR if author in committers else 1
         for step, step_hours in REVIEWS_PER_LANDED_STEPS:
-            if ratio >= step:
+            if ratio >= step * factor:
                 hours[author] = step_hours
                 logger.info("settle hours: %s waits %gh (%d reviews, %d landed, ratio %.1f)",
                             author, step_hours, count, landed_prs[author], ratio)

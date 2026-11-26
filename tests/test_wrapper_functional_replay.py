@@ -469,18 +469,11 @@ class UnattendedPostingBlockTests(unittest.TestCase):
                 ([push] * 4, "4 pushed branches"),
                 ([dict(push, bundle=big)], f"{512 * 1024 + 1} bytes of git bundles")):
             with self.subTest(branches=branches):
-                reason = wrapper.unattended_posting_block(
-                    Review("approve", branches=tuple(branches)), "pr")
+                reason = wrapper.unattended_posting_block(branches)
                 if blocked is None:
                     self.assertIsNone(reason)
                 else:
                     self.assertIn(blocked, reason)
-
-    def test_a_closing_verdict_is_held_for_a_pull_request_only(self) -> None:
-        self.assertIn("closes the pull request", wrapper.unattended_posting_block(
-            Review("reply", close=True), "pr"))
-        self.assertIsNone(wrapper.unattended_posting_block(
-            Review("reply", close=True), "issue"))
 
 
 class VetStageTests(unittest.TestCase):
@@ -565,14 +558,6 @@ class VetStageTests(unittest.TestCase):
                 self.assertEqual([], seen)
                 self.assertIs(True, ticket["vetting"]["hold_for_human_inspection"])
                 self.assertIn("2 pull requests", ticket["vetting"]["reason"])
-
-    def test_a_closing_verdict_holds_without_the_vetter(self) -> None:
-        ticket, seen = self._run(
-            Review("major_issues", "superseded by #2", close=True, model="openai:gpt-5.4"),
-            "--vet-model", "openai:gpt-x")
-        self.assertEqual([], seen)
-        self.assertIs(True, ticket["vetting"]["hold_for_human_inspection"])
-        self.assertIn("closes the pull request", ticket["vetting"]["reason"])
 
     def test_a_closing_triage_reply_is_emitted_and_vetted(self) -> None:
         with mock.patch.object(wrapper, "emit_review_stdout",

@@ -110,7 +110,8 @@ def _watcher(tmp: str, *options: str, session_name: str = "work (watcher)"):
     _git(repo, "commit", "--quiet", "--allow-empty", "-m", "pushed")
     _git(repo, "branch", "renamed")
     db.push(filedb.ITEM_STATE, "pr", "7", {"state": "open", "head_sha": _git(repo, "rev-parse", "HEAD"),
-                                           "head_branch": "work"})
+                                           "head_branch": "work", "head_repo": "own/fork",
+                                           "html_url": "https://forge.example/own/proj/pulls/7"})
     fake_bin = Path(tmp) / "bin"
     fake_bin.mkdir()
     listing = json.dumps([{"sessionId": "0000", "name": session_name, "pid": SESSION_PID}])
@@ -168,7 +169,6 @@ class WatchPrReviewTests(unittest.TestCase):
                 db = filedb.Db(Path(tmp))
                 db.push(state, "pr", "7", ticket)
                 self.assertEqual(watch_pr_review.needs_review(db, "7", snapshot, "new"), needed)
-                self.assertFalse(watch_pr_review.needs_review(db, "7", snapshot, "unpushed"))
                 self.assertFalse(watch_pr_review.needs_review(db, "7", {"head_sha": "new"}, "new"))
 
     @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
@@ -181,6 +181,29 @@ class WatchPrReviewTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, \
                 _watcher(tmp, "--branch", "renamed") as (registry, db):
             self.assertEqual(_registered(registry)["branch"], "renamed")
+            db.push("skipped", "pr", "7", {"reason": watch_pr_review.SETTLE_REASON})
+            deadline = time.monotonic() + 10
+            while not db.list_state("requests") and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(db.list_state("requests"), [("pr", "7s1")])
+
+    @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
+    def test_requests_the_review_of_a_tip_pushed_since_the_scan_stored_the_pr(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, _watcher(tmp) as (_, db):
+            repo, stored = Path(tmp) / "repo", db.path(filedb.ITEM_STATE, "pr", "7")
+            tip = _git(repo, "rev-parse", "work")
+            _git(repo, "remote", "add", "mirror", "https://mirror.example/own/fork.git")
+            _git(repo, "remote", "add", "fork", "ssh://forge.example:2222/Own/Fork.git")
+            snapshot = db.get(filedb.ITEM_STATE, "pr", "7")
+            for tracking_ref, commit, stored_ago, pushed in (
+                    ("mirror/work", tip, 60, False),
+                    ("fork/work", "HEAD", 60, False),
+                    ("fork/work", tip, -60, False),
+                    ("fork/work", tip, 60, True)):
+                _git(repo, "update-ref", f"refs/remotes/{tracking_ref}", commit)
+                os.utime(stored, (time.time() - stored_ago,) * 2)
+                with self.subTest(tracking_ref=tracking_ref, commit=commit, stored_ago=stored_ago):
+                    self.assertEqual(watch_pr_review.pushed_since_stored(db, "7", snapshot, str(repo), tip), pushed)
             db.push("skipped", "pr", "7", {"reason": watch_pr_review.SETTLE_REASON})
             deadline = time.monotonic() + 10
             while not db.list_state("requests") and time.monotonic() < deadline:

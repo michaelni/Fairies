@@ -52,13 +52,13 @@ them with the next review it is woken for, or at once with
 reviews of an earlier head and the posts older than the PR's last push
 count as handled, and --wake-now forgets the handled reviews.
 
-Once the local branch's tip is the PR's head and fairy's scan skipped
-the PR in that state only for its recent activity, or passed it but
-keeps the unsent verdict it has, the watcher requests one more fairy
-evaluation of the PR, unless a review of that head is requested, queued
-or done. A push thereby gets its review without the settle wait or the
-operator's answer to that verdict, and nothing fairy would not review
-itself.
+Once the local branch's tip is the PR's head, or was pushed to the PR's
+head branch since fairy's scan stored the PR, and that scan skipped the
+PR only for its recent activity, or passed it but keeps the unsent
+verdict it has, the watcher requests one more fairy evaluation of the
+PR, unless a review of that tip is requested, queued or done. A push
+thereby gets its review without the settle wait or the operator's
+answer to that verdict, and nothing fairy would not review itself.
 
 It tags the session's name (watcher), in place of a (merged) tag.
 
@@ -88,6 +88,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import filedb  # noqa: E402
@@ -99,6 +100,7 @@ GATE_STATES = ("skipped", "ci-blocked", "merge-ready", "awaiting-approver", "err
 SETTLE_REASON = "activity is newer than threshold"
 SCAN_WAIT = 3600
 _LOGIN = re.compile(r"[A-Za-z0-9_.-]+")
+_PUSH_REMOTE = re.compile(r"^(.+)\t(?:\w+://)?(?:[^@/\s]*@)?([^:/\s]+)(?::\d+)?[:/](.+?)(?:\.git)?/? \(push\)$", re.M)
 
 
 def log(text: str) -> None:
@@ -176,15 +178,33 @@ def gate_verdict(state: str, ticket: dict) -> tuple[str | None, str | None]:
     return ticket.get("gate_reason"), ticket.get("gate_updated_at")
 
 
-def needs_review(db: filedb.Db, number: str, snapshot: dict, tip: str | None) -> bool:
-    """Whether the PR's head is the local branch tip ``tip`` and only
-    fairy's settle wait or an unsent verdict keeps it from a review:
-    the gate, judging the current snapshot, skipped the base ticket for
-    recent activity or passed it while it stays in reviewed, and no
-    review of the head is requested, queued or finished."""
-    head = snapshot.get("head_sha")
-    if not head or head != tip or any(kind == "pr" and filedb.forge_number(token) == int(number)
-                                      for kind, token in db.list_state("requests")):
+def pushed_since_stored(db: filedb.Db, number: str, snapshot: dict, worktree: str, tip: str) -> bool:
+    """Whether the remote-tracking ref of the PR's head branch, in a
+    remote of ``worktree`` that pushes to the PR's head repository,
+    became ``tip`` after the PR's ``snapshot`` was stored."""
+    head_repository = (urlsplit(snapshot.get("html_url") or "").hostname, (snapshot.get("head_repo") or "").lower())
+    try:
+        stored_at = db.path(filedb.ITEM_STATE, "pr", number).stat().st_mtime
+    except FileNotFoundError:
+        return False
+    for remote, host, repository in _PUSH_REMOTE.findall(git("-C", worktree, "remote", "-v")):
+        if (host.lower(), repository.lower()) == head_repository:
+            became = re.fullmatch(rf"{tip} .*@\{{(\d+)\}}\n", subprocess.run(
+                ["git", "-C", worktree, "log", "-g", "-1", "--date=unix", "--format=%H %gd",
+                 f"refs/remotes/{remote}/{snapshot.get('head_branch')}"], capture_output=True, text=True).stdout)
+            if became and int(became[1]) > stored_at:
+                return True
+    return False
+
+
+def needs_review(db: filedb.Db, number: str, snapshot: dict, head: str) -> bool:
+    """Whether only fairy's settle wait or an unsent verdict keeps the
+    PR's head ``head`` from a review: the gate, judging the current
+    snapshot, skipped the base ticket for recent activity or passed it
+    while it stays in reviewed, and no review of the head is requested,
+    queued or finished."""
+    if any(kind == "pr" and filedb.forge_number(token) == int(number)
+           for kind, token in db.list_state("requests")):
         return False
     pr_tickets = tickets(db, number)
     updated_at = snapshot.get("updated_at")
@@ -472,12 +492,14 @@ def main() -> None:
                 seen["pending"] += new_posts.values()
             seen["posts"] += sorted(new_posts)
             handled.write_text(json.dumps(seen, indent=1))
-        if seen["requested"] != snapshot.get("head_sha") \
-                and needs_review(db, number, snapshot, local_tip(worktree, branch)):
+        tip = local_tip(worktree, branch)
+        if tip and seen["requested"] != tip \
+                and (tip == snapshot.get("head_sha") or pushed_since_stored(db, number, snapshot, worktree, tip)) \
+                and needs_review(db, number, snapshot, tip):
             token = db.request_sample("pr", number)
             log(f"pr {number}: {f'requested evaluation {token}' if token else 'no free sample slot'} "
-                f"for head {snapshot['head_sha']}")
-            seen["requested"] = snapshot["head_sha"]
+                f"for head {tip}")
+            seen["requested"] = tip
             handled.write_text(json.dumps(seen, indent=1))
         time.sleep(args.interval)
 

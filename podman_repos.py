@@ -54,7 +54,7 @@ import shlex
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Literal, Sequence
 
 from common import dedup_with_suffix, sanitize_repo_name
 from git_util import get_repo_head_sha, git_push_refspecs
@@ -143,7 +143,7 @@ def provision_repos_into_container(
         # stays local to that machine.
         _ssh_podman(host, "exec", cid, "mkdir", "-p", spec.container_path)
         _ssh_podman(host, "cp", spec.mirror_path, f"{cid}:{spec.container_path}/.git",
-                    timeout_s=1800.0)
+                    timeout_s=1800.0, lock=_mirror_lock(spec.mirror_path, "fs"))
         _ssh_podman(host, "exec", cid, "git", "-C", spec.container_path,
                     "config", "core.bare", "false")
         _ssh_podman(host, "exec", cid, "git", "-C", spec.container_path,
@@ -180,6 +180,36 @@ def start_recoll_index(handle: ContainerHandle) -> None:
         logger.warning("recoll index kickoff failed: %s", exc)
 
 
+_LOCK_FDS = 'exec 8>>"$0.git" 9>>"$0.fs"'
+_MIRROR_LOCK_SCRIPT = {
+    "git": f'{_LOCK_FDS} && flock --shared 8 && flock 9 && flock --unlock 9 && exec "$@"',
+    "fs": f'{_LOCK_FDS} && flock 8 && flock --shared 9 && flock --unlock 8 && exec "$@"',
+}
+
+
+def _mirror_lock(mirror_path: str, kind: Literal["git", "fs"]) -> list[str]:
+    """Command prefix that runs the command after it on the podman host
+    once no command of the other kind runs on the mirror ``mirror_path``.
+    Commands of the same kind run concurrently.
+
+    kind: "git" for git commands, they are safe against each other;
+          "fs" for commands that read the mirror's files directly
+
+    Invariants, with the lock files ``<mirror_path>.lock.git`` and
+    ``<mirror_path>.lock.fs``:
+
+    1. A git command holds lock.git shared for as long as it runs.
+    2. A fs command holds lock.fs shared for as long as it runs.
+    3. A fs command takes lock.fs only while it holds lock.git
+       exclusively, so no git command runs when it starts.
+    4. A git command starts only after it held lock.fs exclusively while
+       holding lock.git, so no fs command runs when it starts and by 3
+       none starts while it runs.
+    5. Both kinds take lock.git before lock.fs, so they cannot deadlock.
+    """
+    return ["sh", "-c", _MIRROR_LOCK_SCRIPT[kind], f"{mirror_path}.lock"]
+
+
 def ensure_remote_mirror(
     host: RemoteHost, mirror_path: str, *, timeout_s: float = 120.0, attempts: int = 3,
 ) -> None:
@@ -196,7 +226,8 @@ def ensure_remote_mirror(
     _check_remote(run_on_remote_host(host, "mkdir", "-p", parent, timeout_s=timeout_s),
                   f"mkdir -p {parent}", host)
     for attempt in range(1, attempts + 1):
-        result = run_on_remote_host(host, "git", "init", "--bare", "--quiet", mirror_path,
+        result = run_on_remote_host(host, *_mirror_lock(mirror_path, "git"),
+                                    "git", "init", "--bare", "--quiet", mirror_path,
                                     timeout_s=timeout_s)
         if result.returncode == 0 or attempt == attempts:
             _check_remote(result, f"git init --bare {mirror_path}", host)
@@ -241,6 +272,11 @@ def sync_repo_to_mirror(
                     spec.repo_root, remote_url, refspecs,
                     ssh_command=shlex.join(pooled.ssh_argv()),
                     timeout_s=timeout_s, prune=True,
+                    # gc.autoDetach=false keeps the gc a push can trigger
+                    # inside the lock
+                    receive_pack=shlex.join([
+                        *_mirror_lock(spec.mirror_path, "git"),
+                        "git", "-c", "gc.autoDetach=false", "receive-pack"]),
                 )
             logger.info(
                 "synced repo name=%s head=%s dt=%.3fs attempts=%d",
@@ -259,8 +295,9 @@ def sync_repo_to_mirror(
             time.sleep(delay)
 
 
-def _ssh_podman(host: RemoteHost, *args: str, timeout_s: float = 120.0) -> None:
-    _check_remote(run_on_remote_host(host, "podman", *args, timeout_s=timeout_s),
+def _ssh_podman(host: RemoteHost, *args: str, timeout_s: float = 120.0,
+                lock: Sequence[str] = ()) -> None:
+    _check_remote(run_on_remote_host(host, *lock, "podman", *args, timeout_s=timeout_s),
                   "podman " + " ".join(args), host)
 
 

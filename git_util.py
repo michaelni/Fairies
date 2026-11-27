@@ -303,6 +303,7 @@ def git_push_refspecs(
     force: bool = True,
     force_with_lease: str | None = None,
     prune: bool = False,
+    receive_pack: str | None = None,
 ) -> None:
     """Push ``refspecs`` from ``repo_root`` to ``remote_url`` (a URL or
     a configured remote's name).
@@ -316,7 +317,8 @@ def git_push_refspecs(
     non-fast-forward updates. ``force_with_lease`` (a ``ref:sha``) makes
     the push succeed only while the remote ref still is that sha.
     ``prune`` deletes remote refs the refspecs match but no local ref
-    maps to.
+    maps to. ``receive_pack`` is the command the remote runs in place of
+    ``git-receive-pack``.
     """
     env = None
     if ssh_command is not None:
@@ -326,6 +328,7 @@ def git_push_refspecs(
            *([f"--force-with-lease={force_with_lease}"]
              if force_with_lease else []),
            *(["--prune"] if prune else []),
+           *([f"--receive-pack={receive_pack}"] if receive_pack else []),
            remote_url, *refspecs]
     cp = subprocess.run(cmd, env=env, capture_output=True, check=False, text=True, timeout=timeout_s)
     if cp.returncode != 0:

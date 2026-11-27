@@ -38,6 +38,8 @@ need real podman, git, or ssh on PATH.
 
 from __future__ import annotations
 
+import select
+import shlex
 import shutil
 import subprocess
 import sys
@@ -125,7 +127,8 @@ class RemoteProvisionTests(unittest.TestCase):
             lr.ensure_remote_mirror(host, "fairy-mirrors/ffmpeg.git")
         self.assertEqual(
             [(host, "mkdir", "-p", "fairy-mirrors"),
-             (host, "git", "init", "--bare", "--quiet", "fairy-mirrors/ffmpeg.git")],
+             (host, *lr._mirror_lock("fairy-mirrors/ffmpeg.git", "git"),
+              "git", "init", "--bare", "--quiet", "fairy-mirrors/ffmpeg.git")],
             [c.args for c in r.call_args_list],
         )
 
@@ -172,6 +175,11 @@ class RemoteProvisionTests(unittest.TestCase):
             args[2],
         )
         self.assertTrue(kwargs["prune"])
+        self.assertEqual(
+            [*lr._mirror_lock("fairy-mirrors/ffmpeg.git", "git"),
+             "git", "-c", "gc.autoDetach=false", "receive-pack"],
+            shlex.split(kwargs["receive_pack"]),
+        )
         self.assertEqual(
             "ssh -o BatchMode=yes -o ServerAliveInterval=30 "
             "-o ServerAliveCountMax=3 -o LogLevel=ERROR -i /k/id -p 17022",
@@ -252,7 +260,8 @@ class RemoteProvisionTests(unittest.TestCase):
         # All four podman steps run host-locally over ssh, in order.
         self.assertEqual(
             [(host, "podman", "exec", "cid", "mkdir", "-p", "/work/ffmpeg"),
-             (host, "podman", "cp", "fairy-mirrors/ffmpeg.git", "cid:/work/ffmpeg/.git"),
+             (host, *lr._mirror_lock("fairy-mirrors/ffmpeg.git", "fs"),
+              "podman", "cp", "fairy-mirrors/ffmpeg.git", "cid:/work/ffmpeg/.git"),
              (host, "podman", "exec", "cid", "git", "-C", "/work/ffmpeg",
               "config", "core.bare", "false"),
              (host, "podman", "exec", "cid", "git", "-C", "/work/ffmpeg",
@@ -289,6 +298,53 @@ class RemoteProvisionTests(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("git"), "git required")
+@unittest.skipUnless(shutil.which("flock"), "needs flock")
+class MirrorLockTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.mkdtemp(prefix="fairy-mirror-lock-")
+        self.addCleanup(shutil.rmtree, tmp)
+        self.mirror = f"{tmp}/mirror.git"
+
+    def _start(self, kind: str) -> subprocess.Popen:
+        """A command of ``kind`` that prints a line once it runs and
+        ends when its stdin is closed."""
+        proc = subprocess.Popen(
+            [*lr._mirror_lock(self.mirror, kind), "sh", "-c", "echo running; cat"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.stdin.close)
+        self.addCleanup(proc.kill)
+        return proc
+
+    def _runs(self, proc: subprocess.Popen, timeout_s: float) -> bool:
+        return bool(select.select([proc.stdout], [], [], timeout_s)[0])
+
+    def _check_same_kind_runs_concurrently(self, kind: str) -> None:
+        self.assertTrue(self._runs(self._start(kind), 10))
+        self.assertTrue(self._runs(self._start(kind), 10))
+
+    def _check_other_kind_waits(self, kind: str, other: str) -> None:
+        running = self._start(kind)
+        self.assertTrue(self._runs(running, 10))
+        waiting = self._start(other)
+        self.assertFalse(self._runs(waiting, 0.3))
+        running.stdin.close()
+        self.assertTrue(self._runs(waiting, 10))
+
+    def test_git_commands_run_concurrently(self) -> None:
+        self._check_same_kind_runs_concurrently("git")
+
+    def test_fs_commands_run_concurrently(self) -> None:
+        self._check_same_kind_runs_concurrently("fs")
+
+    def test_fs_command_waits_for_git_command(self) -> None:
+        self._check_other_kind_waits("git", "fs")
+
+    def test_git_command_waits_for_fs_command(self) -> None:
+        self._check_other_kind_waits("fs", "git")
+
+
 class FullRefsSyncTests(unittest.TestCase):
     """Real-git check that the sync refspecs carry PR heads.
 

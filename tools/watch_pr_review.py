@@ -52,13 +52,13 @@ them with the next review it is woken for, or at once with
 reviews of an earlier head and the posts older than the PR's last push
 count as handled, and --wake-now forgets the handled reviews.
 
-Once the local branch's tip is the PR's head, or was pushed to the PR's
-head branch since fairy's scan stored the PR, and that scan skipped the
-PR only for its recent activity, or passed it but keeps the unsent
-verdict it has, the watcher requests one more fairy evaluation of the
-PR, unless a review of that tip is requested, queued or done. A push
-thereby gets its review without the settle wait or the operator's
-answer to that verdict, and nothing fairy would not review itself.
+Once the local branch's tip is pushed, that is a remote-tracking ref of
+the PR's head branch points at it and the forge names it as the PR's
+head, the watcher requests one more fairy evaluation of the PR, unless
+a review of that tip is requested, queued or done. A tip no such ref
+points at is requested once it is the PR's head and fairy's scan
+skipped the PR in that state only for its recent activity, or passed it
+but keeps the unsent verdict it has.
 
 It tags the session's name (watcher), in place of a (merged) tag.
 
@@ -87,20 +87,21 @@ import socket
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
-from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import db_config  # noqa: E402
+import fairy  # noqa: E402
 import filedb  # noqa: E402
 import workset  # noqa: E402
-from common import iso_to_dt  # noqa: E402
+from common import iso_to_dt, options_argv  # noqa: E402
 
 WAKE_ON = ("moderate_issues", "major_issues")
 GATE_STATES = ("skipped", "ci-blocked", "merge-ready", "awaiting-approver", "error")
 SETTLE_REASON = "activity is newer than threshold"
 SCAN_WAIT = 3600
 _LOGIN = re.compile(r"[A-Za-z0-9_.-]+")
-_PUSH_REMOTE = re.compile(r"^(.+)\t(?:\w+://)?(?:[^@/\s]*@)?([^:/\s]+)(?::\d+)?[:/](.+?)(?:\.git)?/? \(push\)$", re.M)
 
 
 def log(text: str) -> None:
@@ -178,43 +179,23 @@ def gate_verdict(state: str, ticket: dict) -> tuple[str | None, str | None]:
     return ticket.get("gate_reason"), ticket.get("gate_updated_at")
 
 
-def pushed_since_stored(db: filedb.Db, number: str, snapshot: dict, worktree: str, tip: str) -> bool:
-    """Whether the remote-tracking ref of the PR's head branch, in a
-    remote of ``worktree`` that pushes to the PR's head repository,
-    became ``tip`` after the PR's ``snapshot`` was stored."""
-    head_repository = (urlsplit(snapshot.get("html_url") or "").hostname, (snapshot.get("head_repo") or "").lower())
-    try:
-        stored_at = db.path(filedb.ITEM_STATE, "pr", number).stat().st_mtime
-    except FileNotFoundError:
-        return False
-    for remote, host, repository in _PUSH_REMOTE.findall(git("-C", worktree, "remote", "-v")):
-        if (host.lower(), repository.lower()) == head_repository:
-            became = re.fullmatch(rf"{tip} .*@\{{(\d+)\}}\n", subprocess.run(
-                ["git", "-C", worktree, "log", "-g", "-1", "--date=unix", "--format=%H %gd",
-                 f"refs/remotes/{remote}/{snapshot.get('head_branch')}"], capture_output=True, text=True).stdout)
-            if became and int(became[1]) > stored_at:
-                return True
-    return False
-
-
-def needs_review(db: filedb.Db, number: str, snapshot: dict, head: str) -> bool:
-    """Whether only fairy's settle wait or an unsent verdict keeps the
-    PR's head ``head`` from a review: the gate, judging the current
-    snapshot, skipped the base ticket for recent activity or passed it
-    while it stays in reviewed, and no review of the head is requested,
-    queued or finished."""
-    if any(kind == "pr" and filedb.forge_number(token) == int(number)
-           for kind, token in db.list_state("requests")):
-        return False
+def needs_review(db: filedb.Db, number: str, snapshot: dict, tip: str, pushed: Callable[[], bool]) -> bool:
+    """Whether fairy is to be asked for a review of the local branch
+    tip ``tip``: no review of it is requested, queued or finished, and
+    it is ``pushed()``, or it is the PR's head and the gate, judging
+    the current snapshot, skipped the base ticket for recent activity
+    or passed it while it stays in reviewed."""
     pr_tickets = tickets(db, number)
+    if any(kind == "pr" and filedb.forge_number(token) == int(number)
+           for kind, token in db.list_state("requests")) \
+            or any(ticket.get("expected_head_sha") == tip and (state in ("queued", "llm") or ticket.get("llm_at"))
+                   for _, state, ticket in pr_tickets):
+        return False
     updated_at = snapshot.get("updated_at")
-    kept_from_review = [gate_verdict(state, ticket) == (SETTLE_REASON, updated_at)
-                        or state == "reviewed" and updated_at and gate_verdict(state, ticket) == (None, updated_at)
-                        for token, state, ticket in pr_tickets if filedb.is_base(token)]
-    return kept_from_review == [True] \
-        and not any(ticket.get("expected_head_sha") == head
-                    and (state in ("queued", "llm") or ticket.get("llm_at"))
-                    for _, state, ticket in pr_tickets)
+    return pushed() or tip == snapshot.get("head_sha") and [
+        gate_verdict(state, ticket) == (SETTLE_REASON, updated_at)
+        or state == "reviewed" and updated_at and gate_verdict(state, ticket) == (None, updated_at)
+        for token, state, ticket in pr_tickets if filedb.is_base(token)] == [True]
 
 
 def scan_passed(db: filedb.Db, number: str) -> bool:
@@ -456,6 +437,27 @@ def main() -> None:
         seen["reviews"] = {}
     handled.write_text(json.dumps(seen, indent=1))
     log(f"watching pr {number} in {db.root} for session {session['id']}, handled {seen}")
+    forge = fairy.parse_args(options_argv(db_config.read_side_options(db.root)[0]))
+    asked_forge_about = None
+
+    def pushed() -> bool:
+        """Whether a remote-tracking ref of the PR's head branch points
+        at the local tip and the forge names that tip as the PR's head.
+        The forge is asked once per tip and set of such refs."""
+        nonlocal asked_forge_about
+        tracking_refs = git("-C", worktree, "for-each-ref", "--points-at", tip, "--format=%(refname)",
+                            f"refs/remotes/*/{snapshot.get('head_branch') or branch}")
+        if not tracking_refs or asked_forge_about == (tip, tracking_refs):
+            return False
+        try:
+            forge_head = fairy.get_pr_head_sha(fairy.get_pr(forge, args.pr))
+        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            log(f"pr {number}: the forge did not tell the PR's head: {exc}")
+            return False
+        asked_forge_about = (tip, tracking_refs)
+        log(f"pr {number}: {' '.join(tracking_refs.split())} at {tip}, the forge has head {forge_head}")
+        return forge_head == tip
+
     while True:
         end_when_unregistered()
         snapshot = db.get(filedb.ITEM_STATE, "pr", number) or {}
@@ -493,9 +495,7 @@ def main() -> None:
             seen["posts"] += sorted(new_posts)
             handled.write_text(json.dumps(seen, indent=1))
         tip = local_tip(worktree, branch)
-        if tip and seen["requested"] != tip \
-                and (tip == snapshot.get("head_sha") or pushed_since_stored(db, number, snapshot, worktree, tip)) \
-                and needs_review(db, number, snapshot, tip):
+        if tip and seen["requested"] != tip and needs_review(db, number, snapshot, tip, pushed):
             token = db.request_sample("pr", number)
             log(f"pr {number}: {f'requested evaluation {token}' if token else 'no free sample slot'} "
                 f"for head {tip}")

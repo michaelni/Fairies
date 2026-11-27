@@ -49,6 +49,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import db_config  # noqa: E402
 import filedb  # noqa: E402
 import workset  # noqa: E402
 
@@ -102,7 +103,8 @@ def _watcher(tmp: str, *options: str, session_name: str = "work (watcher)"):
     """Watch PR 7 for session 0000, running as ``session_name`` with
     pid SESSION_PID, from a new repository below ``tmp``
     with HEAD detached at the PR's head, the tip of branch renamed, for
-    the PR's head branch work: the registry and the db."""
+    the PR's head branch work: the registry and the db. The forge
+    answers with the PR in ``tmp``'s forge-pr.json."""
     repo, registry, db = Path(tmp) / "repo", Path(tmp) / "watchers", filedb.Db(Path(tmp) / "db")
     subprocess.run(["git", "init", "--quiet", "--initial-branch=work", str(repo)], check=True)
     _git(repo, "commit", "--quiet", "--allow-empty", "-m", "c")
@@ -110,13 +112,16 @@ def _watcher(tmp: str, *options: str, session_name: str = "work (watcher)"):
     _git(repo, "commit", "--quiet", "--allow-empty", "-m", "pushed")
     _git(repo, "branch", "renamed")
     db.push(filedb.ITEM_STATE, "pr", "7", {"state": "open", "head_sha": _git(repo, "rev-parse", "HEAD"),
-                                           "head_branch": "work", "head_repo": "own/fork",
-                                           "html_url": "https://forge.example/own/proj/pulls/7"})
+                                           "head_branch": "work"})
     fake_bin = Path(tmp) / "bin"
     fake_bin.mkdir()
     listing = json.dumps([{"sessionId": "0000", "name": session_name, "pid": SESSION_PID}])
     (fake_bin / "claude").write_text(f"#!/bin/sh\ncat <<'EOF'\n{listing}\nEOF\n")
     (fake_bin / "claude").chmod(0o755)
+    db_config.write_config(db.root, "own/proj", set(), {"owner": "own", "repo": "proj"}, None)
+    (Path(tmp) / "forge-pr.json").write_text(json.dumps({"head": {"sha": _git(repo, "rev-parse", "HEAD")}}))
+    (fake_bin / "gcli").write_text(f"#!/bin/sh\ncat {Path(tmp) / 'forge-pr.json'}\n")
+    (fake_bin / "gcli").chmod(0o755)
     _start(tmp, *options)
     try:
         yield registry, db
@@ -168,8 +173,11 @@ class WatchPrReviewTests(unittest.TestCase):
             with self.subTest(state=state, ticket=ticket), tempfile.TemporaryDirectory() as tmp:
                 db = filedb.Db(Path(tmp))
                 db.push(state, "pr", "7", ticket)
-                self.assertEqual(watch_pr_review.needs_review(db, "7", snapshot, "new"), needed)
-                self.assertFalse(watch_pr_review.needs_review(db, "7", {"head_sha": "new"}, "new"))
+                self.assertEqual(watch_pr_review.needs_review(db, "7", snapshot, "new", bool), needed)
+                self.assertFalse(watch_pr_review.needs_review(db, "7", snapshot, "unpushed", bool))
+                self.assertFalse(watch_pr_review.needs_review(db, "7", {"head_sha": "new"}, "new", bool))
+                self.assertEqual(watch_pr_review.needs_review(db, "7", snapshot, "new", lambda: True),
+                                 ticket.get("expected_head_sha") != "new")
 
     @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
     def test_watches_the_local_branch_named_as_the_head_branch(self) -> None:
@@ -188,26 +196,22 @@ class WatchPrReviewTests(unittest.TestCase):
             self.assertEqual(db.list_state("requests"), [("pr", "7s1")])
 
     @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
-    def test_requests_the_review_of_a_tip_pushed_since_the_scan_stored_the_pr(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, _watcher(tmp) as (_, db):
-            repo, stored = Path(tmp) / "repo", db.path(filedb.ITEM_STATE, "pr", "7")
-            tip = _git(repo, "rev-parse", "work")
-            _git(repo, "remote", "add", "mirror", "https://mirror.example/own/fork.git")
-            _git(repo, "remote", "add", "fork", "ssh://forge.example:2222/Own/Fork.git")
-            snapshot = db.get(filedb.ITEM_STATE, "pr", "7")
-            for tracking_ref, commit, stored_ago, pushed in (
-                    ("mirror/work", tip, 60, False),
-                    ("fork/work", "HEAD", 60, False),
-                    ("fork/work", tip, -60, False),
-                    ("fork/work", tip, 60, True)):
-                _git(repo, "update-ref", f"refs/remotes/{tracking_ref}", commit)
-                os.utime(stored, (time.time() - stored_ago,) * 2)
-                with self.subTest(tracking_ref=tracking_ref, commit=commit, stored_ago=stored_ago):
-                    self.assertEqual(watch_pr_review.pushed_since_stored(db, "7", snapshot, str(repo), tip), pushed)
-            db.push("skipped", "pr", "7", {"reason": watch_pr_review.SETTLE_REASON})
-            deadline = time.monotonic() + 10
-            while not db.list_state("requests") and time.monotonic() < deadline:
-                time.sleep(0.01)
+    def test_requests_the_review_of_a_pushed_tip_that_fairys_scan_has_not_stored(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, \
+                _watcher(tmp) as (registry, db):
+            repo, log = Path(tmp) / "repo", registry / "log" / "pr-7.log"
+            head, tip = _git(repo, "rev-parse", "HEAD"), _git(repo, "rev-parse", "work")
+            for remote, forge_head, logged in (("mirror", head, "the forge has head"),
+                                               ("fork", tip, "requested evaluation")):
+                (Path(tmp) / "forge-pr.json").write_text(json.dumps({"head": {"sha": forge_head}}))
+                _git(repo, "update-ref", f"refs/remotes/{remote}/work", tip)
+                deadline = time.monotonic() + 10
+                while logged not in log.read_text() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+            self.assertEqual([line.split(" ", 2)[2] for line in log.read_text().splitlines()[-3:]], [
+                f"pr 7: refs/remotes/mirror/work at {tip}, the forge has head {head}",
+                f"pr 7: refs/remotes/fork/work refs/remotes/mirror/work at {tip}, the forge has head {tip}",
+                f"pr 7: requested evaluation 7s1 for head {tip}"])
             self.assertEqual(db.list_state("requests"), [("pr", "7s1")])
 
     @unittest.skipUnless(shutil.which("git"), "git required")

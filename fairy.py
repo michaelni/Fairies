@@ -168,6 +168,7 @@ __all__ = [
     "get_pr_base_sha",
     "get_pr_head_branch",
     "get_pr_head_ref",
+    "get_pr_head_repo",
     "get_pr_head_sha",
     "get_pr_thread",
     "invoke_llm_wrapper",

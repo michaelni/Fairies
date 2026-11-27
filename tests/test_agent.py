@@ -64,7 +64,7 @@ NOW = datetime(2026, 7, 24, 12, 0, tzinfo=timezone.utc)
 def make_pr(n: int) -> dict:
     return {"number": n, "title": f"t{n}", "user": {"login": "a"},
             "updated_at": "2026-07-19T10:00:00Z",
-            "head": {"sha": f"h{n}", "ref": f"b{n}"},
+            "head": {"sha": f"h{n}", "ref": f"b{n}", "repo": {"full_name": f"fork/r{n}"}},
             "base": {"sha": f"base{n}", "ref": "main"},
             "html_url": f"https://forge/pr/{n}"}
 
@@ -2038,6 +2038,7 @@ class ItemSnapshotScanTests(SendCase):
         self.assertEqual(snap["base_sha"], "base1")
         self.assertEqual(snap["head_sha"], "h1")
         self.assertEqual(snap["head_branch"], "b1")
+        self.assertEqual(snap["head_repo"], "fork/r1")
 
     def test_without_a_mirror_the_snapshot_has_no_patch_ids(self) -> None:
         with mock.patch.object(git_util, "git_series_patch_ids") as series:

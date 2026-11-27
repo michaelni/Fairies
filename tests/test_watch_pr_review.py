@@ -198,7 +198,7 @@ class WatchPrReviewTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
     def test_requests_the_review_of_a_pushed_tip_that_fairys_scan_has_not_stored(self) -> None:
         with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, \
-                _watcher(tmp) as (registry, db):
+                _watcher(tmp, "--interval", "3600") as (registry, db):
             repo, log = Path(tmp) / "repo", registry / "log" / "pr-7.log"
             head, tip = _git(repo, "rev-parse", "HEAD"), _git(repo, "rev-parse", "work")
             for remote, forge_head, logged in (("mirror", head, "the forge has head"),

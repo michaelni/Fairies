@@ -58,7 +58,8 @@ head, the watcher requests one more fairy evaluation of the PR, unless
 a review of that tip is requested, queued or done. A tip no such ref
 points at is requested once it is the PR's head and fairy's scan
 skipped the PR in that state only for its recent activity, or passed it
-but keeps the unsent verdict it has.
+but keeps the unsent verdict it has. A change of
+a ref ends the wait for the next poll.
 
 It tags the session's name (watcher), in place of a (merged) tag.
 
@@ -86,6 +87,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -95,7 +97,7 @@ import db_config  # noqa: E402
 import fairy  # noqa: E402
 import filedb  # noqa: E402
 import workset  # noqa: E402
-from common import iso_to_dt, options_argv  # noqa: E402
+from common import WATCH_FALLBACK_POLL_S, iso_to_dt, options_argv, watch_paths  # noqa: E402
 
 WAKE_ON = ("moderate_issues", "major_issues")
 GATE_STATES = ("skipped", "ci-blocked", "merge-ready", "awaiting-approver", "error")
@@ -458,6 +460,10 @@ def main() -> None:
         log(f"pr {number}: {' '.join(tracking_refs.split())} at {tip}, the forge has head {forge_head}")
         return forge_head == tip
 
+    refs_changed = threading.Event()
+    refs = Path(git("-C", worktree, "rev-parse", "--path-format=absolute", "--git-common-dir"), "refs")
+    interval = args.interval if watch_paths([refs], refs_changed.set, recursive=True) \
+        else min(args.interval, WATCH_FALLBACK_POLL_S)
     while True:
         end_when_unregistered()
         snapshot = db.get(filedb.ITEM_STATE, "pr", number) or {}
@@ -501,7 +507,8 @@ def main() -> None:
                 f"for head {tip}")
             seen["requested"] = tip
             handled.write_text(json.dumps(seen, indent=1))
-        time.sleep(args.interval)
+        refs_changed.wait(interval)
+        refs_changed.clear()
 
 
 if __name__ == "__main__":

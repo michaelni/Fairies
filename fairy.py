@@ -75,6 +75,7 @@ import argparse
 import json
 import logging
 import os
+import random
 import re
 import shlex
 import subprocess
@@ -1225,11 +1226,34 @@ def get_pr_thread(
     )
 
 
-def list_commit_statuses(args: argparse.Namespace, ref: str) -> list[ApiObject]:
-    """CI rows for ``ref``, less anything --simulate-past puts in the future."""
+_green_ci: dict[tuple[str, str, str], tuple[datetime, list[ApiObject]]] = {}
+
+
+def list_commit_statuses(args: argparse.Namespace, ref: str, *,
+                         green_cached: bool = False) -> list[ApiObject]:
+    """CI rows for ``ref``, less anything --simulate-past puts in the future.
+
+    green_cached: rows in which every context passed may be up to a day old
+    """
+    key = (args.owner, args.repo, ref)
+    now = datetime.now(timezone.utc)
+    expires, rows = _green_ci.get(key, (now, []))
+    if green_cached and now < expires:
+        logger.debug("CI of %s: all passed, cached until %s", ref,
+                     expires.isoformat(timespec="minutes"))
+    else:
+        rows = forge_gcli.list_commit_statuses(args, args.owner, args.repo, ref)
+        for expired in [k for k, (until, _) in _green_ci.items() if until <= now]:
+            del _green_ci[expired]
+        _green_ci.pop(key, None)
+        states = [state for state, _ in effective_commit_statuses(rows).values()]
+        # Not known: whether a forge can list the passed contexts of a
+        # head before its other jobs have posted theirs. If it can, the
+        # rows must also be checked for completeness.
+        if states and all(state in CI_PASSED_STATES for state in states):
+            _green_ci[key] = (now + timedelta(hours=random.uniform(12, 24)), rows)
     return filter_activity_after(
-        forge_gcli.list_commit_statuses(args, args.owner, args.repo, ref),
-        getattr(args, "simulate_past", None), "created_at", "updated_at",
+        rows, getattr(args, "simulate_past", None), "created_at", "updated_at",
     )
 
 
@@ -2826,7 +2850,7 @@ def prepare_pr(
             # counts it) deliberately falls through so the PR is
             # reconsidered for review (regression: FFmpeg #20148 sat
             # skipped forever after force-pushes voided the approval).
-            statuses = list_commit_statuses(args, head_ref)
+            statuses = list_commit_statuses(args, head_ref, green_cached=True)
             cancelled_ctxs, blocked_ctxs = _contexts_needing_a_human(number, statuses)
             return skip(
                 f"already approved by {self_login}",
@@ -2854,31 +2878,18 @@ def prepare_pr(
             last_activity_value=last_activity,
         )
 
-    # Fetch CI status BEFORE the "no activity since prior non-approval"
-    # gate so that gate's skip can carry cancelled/blocked context info
-    # to the end-of-run manual-action summary. The previous layout fetched
-    # CI only AFTER the gate, which meant long-stalled PRs (the cohort
-    # most likely to have CI gated on a manual rerun / required-condition
-    # release) silently fell off the summary.
-    #
-    # Cohort: this runs only after WIP/CHANGES_REQUESTED/
-    # self-approved/last_activity-None/threshold-fresh have all skipped,
-    # so the extra API call is bounded to PRs fairy would have looked
-    # at anyway (just a bit later). Not cached: commit-status rows were
-    # observed arriving without bumping ``pr.updated_at`` (a Forgejo
-    # instance, 2026-08-23, 2 PRs: status rows 34min and 2 days younger
-    # than an unmoving updated_at), so the cache's (pr.updated_at + TTL)
-    # pattern would serve stale CI -- and per CONTRIBUTING.md a cache
-    # that can lie is worse than no cache. A pure-TTL cache is also
-    # off the table for the same reason. That is by construction, not
-    # chance; forge_gcli.list_commit_statuses names the forge code and
-    # the one repo-wide listing that does tell when CI moved.
-    raw_status_list = list_commit_statuses(args, head_ref)
+    # The quiet skip below carries the cancelled/blocked contexts to the
+    # manual-action summary, so CI is fetched before it. A status moves
+    # no ``pr.updated_at`` (forge_gcli.list_commit_statuses names the
+    # forge code), so only rows that had all passed are reused, and only
+    # for that skip.
+    last_self_nonapproval = get_last_self_nonapproval_activity(reviews, comments, review_comments, self_login)
+    quiet = last_self_nonapproval is not None and last_activity <= last_self_nonapproval
+    raw_status_list = list_commit_statuses(args, head_ref, green_cached=quiet)
     cancelled_ctxs, blocked_ctxs = _contexts_needing_a_human(number, raw_status_list)
     pending = has_pending_ci(raw_status_list)
 
-    last_self_nonapproval = get_last_self_nonapproval_activity(reviews, comments, review_comments, self_login)
-    if last_self_nonapproval is not None and last_activity <= last_self_nonapproval:
+    if quiet:
         return skip(
             f"no activity since prior non-approval message by {self_login}",
             last_activity_value=last_activity,

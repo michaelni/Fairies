@@ -1233,6 +1233,9 @@ def list_commit_statuses(args: argparse.Namespace, ref: str) -> list[ApiObject]:
     )
 
 
+CI_PASSED_STATES = ("SUCCESS", "NEUTRAL")
+
+
 def normalize_status_state(state: str | None) -> str | None:
     """Normalize the ``state``/``status`` field of a single commit-status row.
 
@@ -2898,7 +2901,7 @@ def prepare_pr(
 
     failing_contexts = sorted(
         ctx for ctx, (state, _) in commit_statuses.items()
-        if state not in ("SUCCESS", "NEUTRAL")
+        if state not in CI_PASSED_STATES
     )
     # ``CANCELLED`` contexts are still in ``failing_contexts`` (they are
     # not ``SUCCESS``), so the PR is correctly NOT auto-approved when only

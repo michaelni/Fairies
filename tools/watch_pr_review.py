@@ -103,6 +103,8 @@ WAKE_ON = ("moderate_issues", "major_issues")
 GATE_STATES = ("skipped", "ci-blocked", "merge-ready", "awaiting-approver", "error")
 SETTLE_REASON = "activity is newer than threshold"
 SCAN_WAIT = 3600
+NO_REPLY = ("This message comes from the watch_pr_review.py watcher, not from a Claude session, "
+            "and has no reply address.")
 _LOGIN = re.compile(r"[A-Za-z0-9_.-]+")
 
 
@@ -245,8 +247,7 @@ def wake_request(db: filedb.Db, token: str, ticket: dict, branch: str, worktree:
     return (f"Fairy reviewed PR #{filedb.forge_number(token)} ({ticket.get('html_url')}) "
             f"at head {ticket.get('expected_head_sha')} as ticket {token}: "
             f"{review['classification']}.\n"
-            f"This message comes from the watch_pr_review.py watcher, not from a Claude "
-            f"session, and has no reply address.\n"
+            f"{NO_REPLY}\n"
             f"The local branch is {branch}, in the repository of {worktree}.\n"
             f"Fix the correct and reasonable, moderate and major issues below on that branch, "
             f"each fix squashed into the commit it belongs to (when such commit exists). Also "

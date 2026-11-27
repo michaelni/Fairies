@@ -47,7 +47,9 @@ on the local branch; a session that no longer runs is resumed in the
 background for it. New comments and reviews by other people are
 announced by kind and author; a session that no longer runs learns of
 them with the next review it is woken for, or at once with
---wake-on-posts. Handled reviews and posts are remembered in
+--wake-on-posts. When the local branch conflicts with the PR's base
+branch on the forge or repeats commits of it, the session is asked to
+rebase it, and resumed for that when it no longer runs. Handled reviews and posts are remembered in
 ~/.fairy/watchers/handled/<repo>~<pr>.json; at the first start the
 reviews of an earlier head and the posts older than the PR's last push
 count as handled, and --wake-now forgets the handled reviews.
@@ -263,6 +265,35 @@ def wake_request(db: filedb.Db, token: str, ticket: dict, branch: str, worktree:
             + "\n" + re.sub(r"<!--.*?-->\s*", "", review["message"], flags=re.S))
 
 
+def rebase_reason(worktree: str, tip: str, base: dict) -> str | None:
+    """How the commit ``tip`` stands to the forge's branch ``base``
+    when it has to be rebased onto it: "conflicts with" it or "repeats
+    commits of" it, else None. The base commit is fetched when the
+    repository of ``worktree`` lacks it."""
+    known = ["git", "-C", worktree, "cat-file", "-e", f"{base['sha']}^{{commit}}"]
+    if subprocess.run(known, capture_output=True).returncode:
+        git("-C", worktree, "fetch", "--quiet", "--no-tags", base["repo"]["clone_url"], base["ref"])
+        subprocess.run(known, capture_output=True, check=True)
+    merge = subprocess.run(["git", "-C", worktree, "merge-tree", "--write-tree", base["sha"], tip],
+                           capture_output=True)
+    if merge.returncode not in (0, 1):
+        raise subprocess.CalledProcessError(merge.returncode, merge.args, stderr=merge.stderr)
+    if merge.returncode:
+        return "conflicts with"
+    repeated = "-" in {line[:1] for line in git("-C", worktree, "cherry", base["sha"], tip).splitlines()}
+    return "repeats commits of" if repeated else None
+
+
+def rebase_request(number: str, forge_pr: dict, reason: str, branch: str, worktree: str) -> str:
+    base = forge_pr["base"]
+    return (f"PR #{number} ({forge_pr.get('html_url')}) {reason} its base branch "
+            f"{base['ref']} at {base['sha']}.\n"
+            f"{NO_REPLY}\n"
+            f"The local branch is {branch}, in the repository of {worktree}.\n"
+            f"Rebase that branch onto that commit and retest it. When done, tell the operator to "
+            f"push; the watcher then requests a new fairy review.")
+
+
 def run_cleanup(cleanup: Path) -> list[str]:
     """Run the cleanup file's commands without a shell; the lines that
     failed are written back to it and returned."""
@@ -308,6 +339,8 @@ def main() -> None:
     ap.add_argument("--db-root", type=Path,
                     help="filedb root holding the PR (default: searched below ~/.fairy/db)")
     ap.add_argument("--interval", type=float, default=30, help="poll period in seconds")
+    ap.add_argument("--forge-interval", type=float, default=600,
+                    help="period in seconds of asking the forge for the PR's base branch")
     ap.add_argument("--wake-now", action="store_true",
                     help="also act on the reviews already present at startup")
     ap.add_argument("--wake-on-posts", action="store_true",
@@ -338,7 +371,8 @@ def main() -> None:
         return (f"watch_pr_review.py watches PR #{number} ({snapshot.get('html_url')}) "
                 f"\"{snapshot.get('title')}\" for branch {branch} in {worktree} and posts its "
                 f"moderate and major fairy reviews to this session, notes new posts by others, and "
-                f"requests a fairy review of a pushed head that has none. No action is needed now. "
+                f"requests a fairy review of a pushed head that has none, and asks this session to "
+                f"rebase the branch when it conflicts with the PR's base or repeats commits of it. No action is needed now. "
                 f"Once the PR is merged it runs the commands in "
                 f"{args.registry / 'cleanup' / f'{db.root.name}~{number}'}, one per line without "
                 f"a shell; add there what removes the branches and remote checkouts this PR "
@@ -425,7 +459,7 @@ def main() -> None:
     snapshot = db.get(filedb.ITEM_STATE, "pr", number)
     login = fairy_login(db, number)
     if handled.exists():
-        seen = {"pending": [], "requested": None, **json.loads(handled.read_text())}
+        seen = {"pending": [], "requested": None, "conflict": None, **json.loads(handled.read_text())}
     else:
         last_push = max(filter(None, (iso_to_dt(event.get("created_at"))
                                       for event in snapshot.get("discussion") or []
@@ -435,13 +469,14 @@ def main() -> None:
                 "posts": sorted(identity for identity, (when, _) in
                                 others_posts(snapshot, login).items()
                                 if last_push and when and when <= last_push),
-                "pending": [], "requested": None}
+                "pending": [], "requested": None, "conflict": None}
     if args.wake_now:
         seen["reviews"] = {}
     handled.write_text(json.dumps(seen, indent=1))
     log(f"watching pr {number} in {db.root} for session {session['id']}, handled {seen}")
     forge = fairy.parse_args(options_argv(db_config.read_side_options(db.root)[0]))
     asked_forge_about = None
+    ask_mergeable_at = 0.0
 
     def pushed() -> bool:
         """Whether a remote-tracking ref of the PR's head branch points
@@ -508,6 +543,20 @@ def main() -> None:
                 f"for head {tip}")
             seen["requested"] = tip
             handled.write_text(json.dumps(seen, indent=1))
+        if tip and time.monotonic() >= ask_mergeable_at:
+            ask_mergeable_at = time.monotonic() + args.forge_interval
+            try:
+                forge_pr = fairy.get_pr(forge, args.pr)
+                base = forge_pr.get("base") or {}
+                if not forge_pr.get("draft") and seen["conflict"] != [tip, base["sha"]]:
+                    reason = rebase_reason(worktree, tip, base)
+                    if reason:
+                        log(f"pr {number}: {tip} {reason} {base['ref']} at {base['sha']}")
+                        post(session, rebase_request(number, forge_pr, reason, branch, worktree), resume=True)
+                        seen["conflict"] = [tip, base["sha"]]
+                        handled.write_text(json.dumps(seen, indent=1))
+            except (RuntimeError, OSError, KeyError, subprocess.SubprocessError) as exc:
+                log(f"pr {number}: could not tell whether {tip} conflicts with the PR's base: {exc}")
         refs_changed.wait(interval)
         refs_changed.clear()
 

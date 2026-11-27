@@ -232,6 +232,28 @@ class WatchPrReviewTests(unittest.TestCase):
                                  {"type": "control", "action": "rename", "name": "old work (watcher)"})
 
     @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
+    def test_asks_for_a_rebase_of_a_branch_that_conflicts_with_the_base_or_repeats_its_commits(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, \
+                socket.socket(socket.AF_UNIX) as session_socket:
+            session_socket.bind(str(Path(tmp) / f"{SESSION_PID}.sock"))
+            session_socket.listen()
+            session_socket.settimeout(10)
+            with _watcher(tmp, "--forge-interval", "0.01"):
+                repo = Path(tmp) / "repo"
+                for content, reason in (("base", "conflicts with"), ("work", "repeats commits of")):
+                    for branch in ("base", "work"):
+                        _git(repo, "checkout", "--quiet", "-B", branch, "renamed")
+                        (repo / "file").write_text(content if branch == "base" else "work")
+                        _git(repo, "add", "file")
+                        _git(repo, "commit", "--quiet", "-m", branch)
+                    base = {"ref": "base", "sha": _git(repo, "rev-parse", "base"), "repo": {"clone_url": str(repo)}}
+                    (Path(tmp) / "forge-pr.new").write_text(json.dumps({"mergeable": True, "base": base}))
+                    os.replace(Path(tmp) / "forge-pr.new", Path(tmp) / "forge-pr.json")
+                    with session_socket.accept()[0] as received:
+                        self.assertIn(f"{reason} its base branch base at {base['sha']}",
+                                      json.loads(received.makefile().readline())["message"]["content"])
+
+    @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
     def test_takes_over_from_the_earlier_watcher_of_the_pr_and_session(self) -> None:
         with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, _watcher(tmp) as (registry, _):
             earlier = _registered(registry)["pid"]

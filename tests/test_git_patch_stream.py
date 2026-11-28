@@ -98,6 +98,14 @@ class RemoteDefaultBranchTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "no HEAD branch"):
                 git_util.git_remote_default_branch(Path("repo"), "u")
 
+    def test_a_remote_that_lists_nothing_is_unresponsive(self) -> None:
+        for outcome in ({"return_value": mock.Mock(returncode=128, stdout="",
+                                                   stderr="fatal: unable to access 'u'")},
+                        {"side_effect": git_util.subprocess.TimeoutExpired("git", 60.0)}):
+            with mock.patch.object(git_util.subprocess, "run", **outcome):
+                with self.assertRaises(git_util.RemoteUnresponsive):
+                    git_util.git_remote_default_branch(Path("repo"), "u")
+
 
 DIFF_TREE = (
     b":160000 160000 2222222222222222222222222222222222222222 5555555555555555555555555555555555555555 M\0bump\0"

@@ -276,16 +276,25 @@ def git_fetch(repo_root: Path, *args: str,
     _git_stdout(repo_root, "fetch", "--quiet", *args, timeout_s=timeout_s)
 
 
+class RemoteUnresponsive(RuntimeError):
+    """A remote gave git no listing of its refs."""
+
+
 def git_remote_default_branch(repo_root: Path, remote_url: str,
                               timeout_s: float = 60.0) -> str:
     """The branch ``remote_url``'s HEAD points at, per ``git ls-remote
-    --symref``; RuntimeError when it advertises none."""
-    cp = subprocess.run(
-        ["git", "-C", str(repo_root), "ls-remote", "--symref", remote_url, "HEAD"],
-        check=False, text=True, capture_output=True, timeout=timeout_s,
-    )
+    --symref``; RemoteUnresponsive when the remote lists nothing within
+    ``timeout_s``, RuntimeError when it advertises no HEAD branch."""
+    try:
+        cp = subprocess.run(
+            ["git", "-C", str(repo_root), "ls-remote", "--symref", remote_url, "HEAD"],
+            check=False, text=True, capture_output=True, timeout=timeout_s,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RemoteUnresponsive(
+            f"git ls-remote {remote_url} did not answer within {timeout_s:.0f}s") from exc
     if cp.returncode != 0:
-        raise RuntimeError(
+        raise RemoteUnresponsive(
             f"git ls-remote {remote_url} failed: {cp.stderr.strip()}")
     for line in cp.stdout.splitlines():
         if line.startswith("ref: refs/heads/") and line.endswith("\tHEAD"):

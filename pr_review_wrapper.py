@@ -94,7 +94,7 @@ from common import (
     apply_config_file_defaults,
     setup_logging,
 )
-from git_util import (FORGE_REMOTES, git_changed_paths, git_forge_remote,
+from git_util import (FORGE_REMOTES, RemoteUnresponsive, git_changed_paths, git_forge_remote,
                       git_merge_tree, git_remote_default_branch,
                       git_resolve_first, git_show_file)
 import concurrency
@@ -1526,11 +1526,6 @@ def main() -> int:
         reviewer_username = ""
 
     logger.debug("task=%s", args.task)
-    project_facts = read_project_facts(repo_root, args.project_facts)
-    logger.debug(
-        "project facts loaded from %s (%d bytes)",
-        args.project_facts, len(project_facts),
-    )
 
     vector_store_ids: list[str] = []
     indexed_head_map: dict[str, str] = {}
@@ -1654,6 +1649,11 @@ def main() -> int:
 
     uploaded_file_ids: list[str] = []
     try:
+        project_facts = read_project_facts(repo_root, args.project_facts)
+        logger.debug(
+            "project facts loaded from %s (%d bytes)",
+            args.project_facts, len(project_facts),
+        )
         for host in {m.host for m in machines} | {
                 s.host for cli in CLI_BACKENDS
                 if (s := getattr(args, f"{cli}_host"))}:
@@ -2102,7 +2102,7 @@ def main() -> int:
             branches=list(review.branches),
         )
         return 0
-    except podman_host.HostUnresponsive as exc:
+    except (podman_host.HostUnresponsive, RemoteUnresponsive) as exc:
         shell_tool.abort_if_cancelled()
         logger.error("giving up, a host does not answer: %s", exc)
         sys.stdout.write(format_hold(

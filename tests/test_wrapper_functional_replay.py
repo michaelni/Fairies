@@ -383,6 +383,16 @@ class EngageLabelOwnershipTests(unittest.TestCase):
         self.assertAlmostEqual(before + wrapper.UNRESPONSIVE_HOST_HOLD_S,
                                hold["due_at"], delta=30)
 
+    def test_a_forge_that_does_not_answer_holds_the_review(self) -> None:
+        unanswered = "git ls-remote fforge failed: fatal: unable to access"
+        with mock.patch.object(wrapper, "read_project_facts",
+                               side_effect=wrapper.RemoteUnresponsive(unanswered)):
+            exit_code, out, _reached = _run_wrapper_with_stubbed_triage(
+                _fixture_request(),
+                {"route": "engage", "reason": "r", "label_changes": []})
+        self.assertEqual(EXIT_REVIEW_HELD, exit_code)
+        self.assertEqual(unanswered, json.loads(out)["error"])
+
     def test_reviewer_labels_emitted_triage_labels_discarded(self) -> None:
         reviewer_labels = (
             {"label": "needs docs", "op": "add", "reason": "doc mismatch", "post": True},

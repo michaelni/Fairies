@@ -174,6 +174,17 @@ class QuotaExitPropagationTests(unittest.TestCase):
         self.assertEqual(datetime(2026, 10, 10, 15, 37, 54, tzinfo=timezone.utc),
                          caught.exception.retry_at)
 
+    def test_the_due_time_reaches_the_pr_decision(self) -> None:
+        due = datetime(2026, 10, 10, 17, 0, tzinfo=timezone.utc)
+        with mock.patch.object(fairy, "run_llm_review",
+                               side_effect=fairy.ReviewHeld("held", due)):
+            decision = fairy.apply_llm_review(
+                _args(3), {}, auto_merge="-", number=42, title="t", author="a",
+                last_activity=None, base_reason="", discussion=[],
+                reviewer_username=None, reactions={})
+        self.assertEqual((decision.llm_classification, decision.retry_at),
+                         ("error", due))
+
 
 class CancelledExitPropagationTests(unittest.TestCase):
     def test_cancelled_exit_becomes_review_cancelled(self) -> None:

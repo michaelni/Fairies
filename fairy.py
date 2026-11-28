@@ -2371,6 +2371,7 @@ def apply_llm_review(
             last_activity,
             "error",
             "",
+            retry_at=exc.retry_at if isinstance(exc, ReviewHeld) else None,
         )
 
     return decision_from_review(
@@ -3047,7 +3048,6 @@ def safe_apply_llm_review_to_prepared(
             prepared.last_activity,
             "error",
             "",
-            retry_at=exc.retry_at if isinstance(exc, ReviewHeld) else None,
             cancelled_ci_contexts=prepared.cancelled_ci_contexts,
             blocked_ci_contexts=prepared.blocked_ci_contexts,
             external_approvers=prepared.external_approvers,

@@ -39,7 +39,8 @@ The PR's local branch is the one named as the PR's head branch, or the
 one --branch names; without that branch it does not watch.
 
 It detaches at once, waits up to an hour for fairy's scan to see a PR
-it does not know yet, refusing a PR the scan has passed, and polls the
+it does not know yet unless --branch names the local branch, refusing a
+PR the scan has passed, and polls the
 PR's tickets in the db root below ~/.fairy/db that holds the PR. Every review the PR's base and sample
 tickets gain (a new ``llm_at``) that is classified moderate_issues or
 major_issues is posted into the session as a request to fix the issues
@@ -54,9 +55,8 @@ rebase it, and resumed for that when it no longer runs. Handled reviews and post
 reviews of an earlier head and the posts older than the PR's last push
 count as handled, and --wake-now forgets the handled reviews.
 
-Once the local branch's tip is pushed, that is a remote-tracking ref of
-the PR's head branch points at it and the forge names it as the PR's
-head, the watcher requests one more fairy evaluation of the PR, unless
+Once the local branch's tip is pushed, that is a remote-tracking ref
+points at it and the forge names it as the PR's head, the watcher requests one more fairy evaluation of the PR, unless
 a review of that tip is requested, queued or done. A tip no such ref
 points at is requested once it is the PR's head and fairy's scan
 skipped the PR in that state only for its recent activity, or passed it
@@ -368,8 +368,9 @@ def main() -> None:
 
     def startup(db: filedb.Db) -> str:
         snapshot = db.get(filedb.ITEM_STATE, "pr", number)
-        return (f"watch_pr_review.py watches PR #{number} ({snapshot.get('html_url')}) "
-                f"\"{snapshot.get('title')}\" for branch {branch} in {worktree} and posts its "
+        return (f"watch_pr_review.py watches PR #{number} "
+                + (f"({snapshot.get('html_url')}) \"{snapshot.get('title')}\" " if snapshot else "")
+                + f"for branch {branch} in {worktree} and posts its "
                 f"moderate and major fairy reviews to this session, notes new posts by others, and "
                 f"requests a fairy review of a pushed head that has none, and asks this session to "
                 f"rebase the branch when it conflicts with the PR's base or repeats commits of it. No action is needed now. "
@@ -391,6 +392,8 @@ def main() -> None:
         if all(scan_passed(repo_db, number) for repo_db in repo_dbs):
             ap.error(f"fairy's scan will not see PR {number}, it stored later items over an hour "
                      f"ago in {', '.join(str(repo_db.root) for repo_db in repo_dbs)}")
+        if args.branch and len(repo_dbs) == 1:
+            db = repo_dbs[0]
     branch = args.branch or (db and head_branch(db, number))
 
     def no_local_branch() -> str:
@@ -456,7 +459,7 @@ def main() -> None:
     cleanup = args.registry / "cleanup" / item_key
     handled.parent.mkdir(exist_ok=True)
     cleanup.parent.mkdir(exist_ok=True)
-    snapshot = db.get(filedb.ITEM_STATE, "pr", number)
+    snapshot = db.get(filedb.ITEM_STATE, "pr", number) or {}
     login = fairy_login(db, number)
     if handled.exists():
         seen = {"pending": [], "requested": None, "conflict": None, **json.loads(handled.read_text())}
@@ -479,12 +482,12 @@ def main() -> None:
     ask_mergeable_at = 0.0
 
     def pushed() -> bool:
-        """Whether a remote-tracking ref of the PR's head branch points
-        at the local tip and the forge names that tip as the PR's head.
+        """Whether a remote-tracking ref points at the local tip and
+        the forge names that tip as the PR's head.
         The forge is asked once per tip and set of such refs."""
         nonlocal asked_forge_about
         tracking_refs = git("-C", worktree, "for-each-ref", "--points-at", tip, "--format=%(refname)",
-                            f"refs/remotes/*/{snapshot.get('head_branch') or branch}")
+                            "refs/remotes")
         if not tracking_refs or asked_forge_about == (tip, tracking_refs):
             return False
         try:

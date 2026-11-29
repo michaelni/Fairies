@@ -99,20 +99,22 @@ def _start(tmp: str, *options: str) -> None:
 
 
 @contextlib.contextmanager
-def _watcher(tmp: str, *options: str, session_name: str = "work (watcher)"):
+def _watcher(tmp: str, *options: str, session_name: str = "work (watcher)", scanned: bool = True):
     """Watch PR 7 for session 0000, running as ``session_name`` with
     pid SESSION_PID, from a new repository below ``tmp``
     with HEAD detached at the PR's head, the tip of branch renamed, for
-    the PR's head branch work: the registry and the db. The forge
-    answers with the PR in ``tmp``'s forge-pr.json."""
+    the PR's head branch work: the registry and the db, which holds the
+    PR when ``scanned``. The forge answers with the PR in ``tmp``'s
+    forge-pr.json."""
     repo, registry, db = Path(tmp) / "repo", Path(tmp) / "watchers", filedb.Db(Path(tmp) / "db")
     subprocess.run(["git", "init", "--quiet", "--initial-branch=work", str(repo)], check=True)
     _git(repo, "commit", "--quiet", "--allow-empty", "-m", "c")
     _git(repo, "checkout", "--quiet", "--detach")
     _git(repo, "commit", "--quiet", "--allow-empty", "-m", "pushed")
     _git(repo, "branch", "renamed")
-    db.push(filedb.ITEM_STATE, "pr", "7", {"state": "open", "head_sha": _git(repo, "rev-parse", "HEAD"),
-                                           "head_branch": "work"})
+    if scanned:
+        db.push(filedb.ITEM_STATE, "pr", "7", {"state": "open", "head_sha": _git(repo, "rev-parse", "HEAD"),
+                                               "head_branch": "work"})
     fake_bin = Path(tmp) / "bin"
     fake_bin.mkdir()
     listing = json.dumps([{"sessionId": "0000", "name": session_name, "pid": SESSION_PID}])
@@ -212,6 +214,17 @@ class WatchPrReviewTests(unittest.TestCase):
                 f"pr 7: refs/remotes/mirror/work at {tip}, the forge has head {head}",
                 f"pr 7: refs/remotes/fork/work refs/remotes/mirror/work at {tip}, the forge has head {tip}",
                 f"pr 7: requested evaluation 7s1 for head {tip}"])
+            self.assertEqual(db.list_state("requests"), [("pr", "7s1")])
+
+    @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
+    def test_requests_the_review_of_a_pushed_branch_of_a_pr_that_fairys_scan_has_not_seen(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, \
+                _watcher(tmp, "--branch", "renamed", scanned=False) as (_, db):
+            repo = Path(tmp) / "repo"
+            _git(repo, "update-ref", "refs/remotes/fork/pr-branch", _git(repo, "rev-parse", "renamed"))
+            deadline = time.monotonic() + 10
+            while not db.list_state("requests") and time.monotonic() < deadline:
+                time.sleep(0.01)
             self.assertEqual(db.list_state("requests"), [("pr", "7s1")])
 
     @unittest.skipUnless(shutil.which("git"), "git required")

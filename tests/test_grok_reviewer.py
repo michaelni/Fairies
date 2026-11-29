@@ -31,10 +31,12 @@ GrokReviewer: command construction, result parsing, run() behavior."""
 
 import argparse
 import json
+import os
 import subprocess
 import tempfile
 import tomllib
 import unittest
+import urllib.error
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
@@ -428,6 +430,80 @@ class GrokReviewerRunTests(unittest.TestCase):
     def test_invalid_effort_rejected(self) -> None:
         with self.assertRaises(ValueError):
             GrokReviewer("m", name="grok:m", role=ROLE, effort="max")
+
+
+# the replies of cli-chat-proxy.grok.com/v1/billing?format=credits to a
+# login that had used its weekly allowance up and to one that had used
+# none of it, 2026-11-29, without their history
+_USED_UP_CREDITS = (
+    '{"config": {"currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", '
+    '"start": "2026-11-24T01:52:18.662+00:00", "end": "2026-12-01T01:52:18.662+00:00"}, '
+    '"creditUsagePercent": 100.0, "productUsage": [{"product": "GrokBuild", "usagePercent": 100.0}], '
+    '"isUnifiedBillingUser": true, "prepaidBalance": {"val": 0}, '
+    '"topUpMethod": "TOP_UP_METHOD_SAVED_PAYMENT_METHOD", '
+    '"billingPeriodStart": "2026-11-24T01:52:18.662+00:00", '
+    '"billingPeriodEnd": "2026-12-01T01:52:18.662+00:00"}}'
+)
+_UNUSED_CREDITS = (
+    '{"config": {"currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", '
+    '"start": "2026-11-24T01:52:18.662+00:00", "end": "2026-12-01T01:52:18.662+00:00"}, '
+    '"isUnifiedBillingUser": true, "prepaidBalance": {"val": 0}, '
+    '"topUpMethod": "TOP_UP_METHOD_SAVED_PAYMENT_METHOD", '
+    '"billingPeriodStart": "2026-11-24T01:52:18.662+00:00", '
+    '"billingPeriodEnd": "2026-12-01T01:52:18.662+00:00"}}'
+)
+
+
+class SeveralHomesTests(unittest.TestCase):
+    def _chosen(self, *credits) -> int:
+        """The index of the home a reviewer runs on, of one home per
+        reply in ``credits`` (an exception: the request fails)."""
+        homes = [_grok_home(json.dumps(
+                     {"scope": {"key": f"key{index}", "user_id": str(index)}}))
+                 for index in range(len(credits))]
+
+        def urlopen(request, timeout):
+            self.assertEqual(grok_reviewer.BILLING_URL, request.full_url)
+            index = int(request.get_header("X-userid"))
+            self.assertEqual(f"Bearer key{index}", request.get_header("Authorization"))
+            if isinstance(credits[index], Exception):
+                raise credits[index]
+            response = mock.MagicMock()
+            response.__enter__.return_value.read.return_value = credits[index].encode()
+            return response
+
+        with mock.patch.object(grok_reviewer.urllib.request, "urlopen",
+                               side_effect=urlopen), \
+                self.assertLogs(grok_reviewer.logger):
+            reviewer = GrokReviewer(
+                "grok-4.7", name="grok:grok-4.7", role=ROLE, host=GROK_HOST,
+                home=os.pathsep.join(homes))
+        return homes.index(str(reviewer.credential_local.parent))
+
+    def test_the_first_home_with_allowance_left_is_chosen(self) -> None:
+        for credits, chosen in (
+            ((_UNUSED_CREDITS, _UNUSED_CREDITS), 0),
+            ((_USED_UP_CREDITS, _UNUSED_CREDITS), 1),
+            ((_USED_UP_CREDITS, _USED_UP_CREDITS, _UNUSED_CREDITS), 2),
+            ((_USED_UP_CREDITS, _USED_UP_CREDITS), 0),
+            ((_USED_UP_CREDITS, urllib.error.URLError("unreachable")), 1),
+            ((_USED_UP_CREDITS, "no json"), 1),
+        ):
+            with self.subTest(credits=credits):
+                self.assertEqual(chosen, self._chosen(*credits))
+
+    def test_a_login_that_cannot_be_read_stays_out_of_the_log(self) -> None:
+        homes = [_grok_home('{"scope": {"key": "dummy token"}}'), _grok_home()]
+        with self.assertLogs(grok_reviewer.logger) as logs:
+            GrokReviewer("grok-4.7", name="grok:grok-4.7", role=ROLE,
+                         host=GROK_HOST, home=os.pathsep.join(homes))
+        self.assertNotIn("dummy token", "\n".join(logs.output))
+
+    def test_one_home_is_not_asked_about(self) -> None:
+        with mock.patch.object(grok_reviewer.urllib.request, "urlopen") as urlopen:
+            GrokReviewer("grok-4.7", name="grok:grok-4.7", role=ROLE,
+                         host=GROK_HOST, home=_grok_home())
+        urlopen.assert_not_called()
 
 
 class FactoryTests(unittest.TestCase):

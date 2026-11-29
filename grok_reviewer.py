@@ -49,6 +49,10 @@ balance: a ``QuotaExhausted`` that holds the account. Every other run
 without a schema-forced answer is a ``ProviderTurnFailed`` that takes
 the retry and fallback path.
 
+A ``--grok-home`` that lists several directories names one login each:
+the reviewer runs on the first whose usage allowance xAI does not report
+as used up, on the first of all when every one is used up.
+
 ``--concurrency grok:N`` caps how many passes run at once.
 """
 
@@ -56,8 +60,12 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 import subprocess
+import urllib.request
+
+from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from cli_container import CliContainer
 from cli_reviewer import MCP_TOOL_TIMEOUT_S, CliReviewer, Staged, last_event
@@ -94,6 +102,45 @@ DELIMITER_START = '${{ "${" }}'
 # Read-back cap for the untrusted grok container: an oversized file
 # arrives truncated, so its comparison fails closed.
 MAX_PROMPT_BYTES = 64 * 1024 * 1024
+
+# What grok's /usage screen fetches
+# (https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/extensions/billing.rs).
+BILLING_URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
+
+
+class _Login(BaseModel):
+    key: str
+    user_id: str
+
+
+class _CreditsConfig(BaseModel):
+    creditUsagePercent: float = 0.0
+
+
+class _Credits(BaseModel):
+    config: _CreditsConfig
+
+
+def _allowance_used_up(home: Path) -> bool:
+    """Whether xAI reports the usage allowance of the one login in
+    ``home`` as used up; False when it cannot be asked."""
+    try:
+        (login,) = TypeAdapter(
+            dict[str, _Login], config=ConfigDict(hide_input_in_errors=True),
+        ).validate_json((home / CREDENTIAL_NAME).read_bytes()).values()
+        request = urllib.request.Request(BILLING_URL, headers={
+            "Authorization": f"Bearer {login.key}",
+            "X-XAI-Token-Auth": "xai-grok-cli",
+            "x-userid": login.user_id,
+        })
+        with urllib.request.urlopen(request, timeout=15) as response:
+            percent = _Credits.model_validate_json(
+                response.read()).config.creditUsagePercent
+    except (OSError, ValueError) as exc:
+        logger.warning("grok usage of %s unknown: %s", home, exc)
+        return False
+    logger.info("grok usage of %s: %s%% of the allowance", home, percent)
+    return percent >= 100
 
 
 class GrokTurnFailed(ProviderTurnFailed):
@@ -169,7 +216,8 @@ class GrokReviewer(CliReviewer):
     home_help = (
         f"Wrapper-side directory holding grok's {CREDENTIAL_NAME}, or an xAI "
         f"API key in {API_KEY_NAME}, copied into the grok container. "
-        f"Default: grok's own ~/{default_home}.")
+        f"Default: grok's own ~/{default_home}. Of several directories joined "
+        f"by {os.pathsep!r}, the first whose usage allowance is not used up.")
     login_hint = (f"run `grok login` and copy its {CREDENTIAL_NAME} to --grok-home, "
                   f"or put an xAI API key in {API_KEY_NAME} there")
     max_prompt_bytes = 300_000
@@ -180,8 +228,14 @@ class GrokReviewer(CliReviewer):
     max_patch_bytes = 150_000
     max_bundle_bytes = 150_000
 
-    def __init__(self, *args: object, **kwargs: object) -> None:
-        super().__init__(*args, **kwargs)
+    def __init__(self, *args: object, home: str | None = None,
+                 **kwargs: object) -> None:
+        if home and os.pathsep in home:
+            homes = home.split(os.pathsep)
+            home = next((login_home for login_home in homes
+                         if not _allowance_used_up(Path(login_home))), homes[0])
+            logger.info("grok runs on %s of %s", home, homes)
+        super().__init__(*args, home=home, **kwargs)
         api_key = self.credential_local.with_name(API_KEY_NAME)
         if api_key.is_file():
             self.credential_local = api_key

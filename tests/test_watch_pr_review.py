@@ -227,6 +227,29 @@ class WatchPrReviewTests(unittest.TestCase):
                 time.sleep(0.01)
             self.assertEqual(db.list_state("requests"), [("pr", "7s1")])
 
+    @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
+    def test_requests_a_review_exactly_when_the_local_tip_is_pushed_and_has_none(self) -> None:
+        for scanned in (True, False):
+            for pushed in (True, False):
+                for reviewed in (None, "an earlier head", "the tip"):
+                    with self.subTest(scanned=scanned, pushed=pushed, reviewed=reviewed), \
+                            tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, \
+                            _watcher(tmp, "--branch", "renamed", scanned=scanned) as (registry, db):
+                        repo = Path(tmp) / "repo"
+                        tip = _git(repo, "rev-parse", "renamed")
+                        if reviewed:
+                            db.push("reviewed", "pr", "7s1", {
+                                "expected_head_sha": tip if reviewed == "the tip" else _git(repo, "rev-parse", "work"),
+                                "llm_at": "2026-01-01T00:00:00+00:00",
+                                "review": {"classification": "minor_issues_approve"}})
+                        if pushed:
+                            _git(repo, "update-ref", "refs/remotes/fork/pr-branch", tip)
+                        requested = pushed and reviewed != "the tip"
+                        deadline = time.monotonic() + (10 if requested else 0.5)
+                        while not db.list_state("requests") and time.monotonic() < deadline:
+                            time.sleep(0.01)
+                        self.assertEqual(bool(db.list_state("requests")), requested)
+
     @unittest.skipUnless(shutil.which("git"), "git required")
     def test_refuses_a_pr_without_its_local_branch(self) -> None:
         with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, \

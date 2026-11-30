@@ -1480,7 +1480,16 @@ def list_commit_statuses(
     a PR whose CI cannot be read is skipped for want of CI, and that
     beats failing the review outright.
     """
-    path = build_repo_path(owner, repo, f"/commits/{quote(ref, safe='')}/statuses")
+    # Forgejo searches the branches and the tags for ``ref`` before it
+    # reads /commits/{ref}/statuses, also when ``ref`` is a full commit
+    # id (ResolveRefOrSha, https://codeberg.org/forgejo/forgejo/src/tag/
+    # v17.0.2/routers/api/v1/utils/git.go); /statuses/{sha} returns the
+    # same rows without the search. GitHub has no such GET route.
+    path = build_repo_path(owner, repo, (
+        f"/statuses/{ref}"
+        if _forge_type(args) in _FORGEJO_TYPES
+        and re.fullmatch("[0-9a-f]{40}|[0-9a-f]{64}", ref)
+        else f"/commits/{quote(ref, safe='')}/statuses"))
     data = gcli_api(args, path, all_pages=True)
     rows = ([_project_status_row(r) for r in data if isinstance(r, dict)]
             if isinstance(data, list) else [])

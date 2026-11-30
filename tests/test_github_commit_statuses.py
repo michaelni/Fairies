@@ -79,7 +79,7 @@ def _args(forge_type: str) -> SimpleNamespace:
     return SimpleNamespace(forge_type=forge_type, gcli_account="", verbose=0)
 
 
-def _statuses_for(forge_type: str, responses: list):
+def _statuses_for(forge_type: str, responses: list, ref: str = "sha"):
     """Run ``list_commit_statuses`` against scripted gcli responses.
 
     Returns ``(rows, requested_paths)``.
@@ -91,7 +91,7 @@ def _statuses_for(forge_type: str, responses: list):
         return responses[len(paths) - 1]
 
     with mock.patch.object(forge_gcli, "gcli_api", fake_api):
-        rows = forge_gcli.list_commit_statuses(_args(forge_type), "o", "r", "sha")
+        rows = forge_gcli.list_commit_statuses(_args(forge_type), "o", "r", ref)
     return rows, paths
 
 
@@ -111,6 +111,17 @@ class EndpointSelectionTests(unittest.TestCase):
         self.assertEqual(len(paths), 1)
         self.assertTrue(paths[0].endswith("/statuses"))
         self.assertEqual(rows, [])
+
+    def test_forgejo_asks_by_commit_id_only_for_a_full_commit_id(self) -> None:
+        for ref, path in (("1" * 40, "/repos/o/r/statuses/" + "1" * 40),
+                          ("1" * 64, "/repos/o/r/statuses/" + "1" * 64),
+                          ("1" * 39, "/repos/o/r/commits/" + "1" * 39 + "/statuses"),
+                          ("a/b", "/repos/o/r/commits/a%2Fb/statuses")):
+            self.assertEqual(_statuses_for("gitea", [[]], ref)[1], [path])
+
+    def test_github_asks_by_ref_for_a_full_commit_id(self) -> None:
+        _, paths = _statuses_for("github", [[], {}], "1" * 40)
+        self.assertEqual(paths[0], "/repos/o/r/commits/" + "1" * 40 + "/statuses")
 
     def test_github_asks_both_endpoints(self) -> None:
         _, paths = _statuses_for(

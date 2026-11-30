@@ -36,17 +36,19 @@ on is not pushed.
 
 Every watched open PR is listed with its status: that it is blocked
 because its local branch is checked out in another worktree than the
-session's, where the session cannot change it; the revision range to
-push, for git range-diff, when the local tip is neither the PR's head
-as fairy last saw it nor a remote-tracking ref of the PR's head branch;
+session's, where the session cannot change it; that its local branch
+is missing; the revision range to push, for git range-diff, when the
+local tip is neither the PR's head as fairy last saw it nor a
+remote-tracking ref of the PR's head branch;
 that it is pushed but fairy has not seen it; that fairy's scan has not
 seen the PR; or fairy's review of the head, as ok, or when it found
 moderate or major issues as FIX while the session works on them and as
 session stopped once it does not. The watcher's code is current when
 the watcher started from the commit this tool runs from, else old with
 the commit it started from, -dirty when that had uncommitted changes.
-The local branch is the one its watcher watches. On a terminal the
-lines are colored by status.
+The push refspec maps the local branch its watcher watches to the PR's
+head branch, + prefixed when the push is not a fast-forward. On a
+terminal the lines are colored by status.
 
 The other sections list the sessions tagged watcher without a running
 watcher, with what the watcher logs say became of it; the sessions a
@@ -58,14 +60,14 @@ A tag is a word in the parentheses of the session name, as in
 "fix foo (watcher)" or "fix foo (PR merged)":
 
     Watched PRs
-      PR     session id  session state  PR review state                        watcher code  local branch  worktree
-      #1242  9c0d1e2f    done           blocked: co is checked out in /main    current       co            /wt/co
-      #1234  1a2b3c4d    busy           push 0f9e8d7c6b5a...1a2b3c4d5e6f       current       foo           /wt/foo
-      #1235  2b3c4d5e    busy           FIX moderate_issues                    old 30a71c6c  bar           /wt/bar
-      #1240  7a8b9c0d    done           session stopped, major_issues unfixed  current       zed           /wt/zed
-      #1238  5e6f7a8b    done           ok minor_issues_approve                current       quux          /wt/quux
-      #1236  3c4d5e6f    done           pushed, not yet seen by fairy          current       baz           /wt/baz
-      #1237  4d5e6f7a    done           no review of this head                 current       qux           /wt/qux
+      PR     session id  session state  PR review state                        watcher code  push refspec  worktree
+      #1242  9c0d1e2f    done           blocked: co is checked out in /main    current       co:co         /wt/co
+      #1234  1a2b3c4d    busy           push 0f9e8d7c6b5a...1a2b3c4d5e6f       current       +foo:ff-foo   /wt/foo
+      #1235  2b3c4d5e    busy           FIX moderate_issues                    old 30a71c6c  bar:bar       /wt/bar
+      #1240  7a8b9c0d    done           session stopped, major_issues unfixed  current       zed:zed       /wt/zed
+      #1238  5e6f7a8b    done           ok minor_issues_approve                current       quux:quux     /wt/quux
+      #1236  3c4d5e6f    done           pushed, not yet seen by fairy          current       baz:baz       /wt/baz
+      #1237  4d5e6f7a    done           no review of this head                 current       qux:qux       /wt/qux
       #1239  6f7a8b9c    done           waiting for fairy's scan               current       new           /wt/new
 
     Sessions tagged watcher without a running watcher
@@ -104,7 +106,7 @@ from llm_review_api import ISSUE_CLASSIFICATIONS  # noqa: E402
 from watch_pr_review import COMMIT, head_branch, retag, send, tagged  # noqa: E402
 
 STATUS_COLORS = {"blocked:": "\033[1;97;41m", "session": "\033[1;97;41m", "FIX": "\033[1;31m",
-                 "push": "\033[33m", "ok": "\033[32m"}
+                 "push": "\033[33m", "local": "\033[33m", "ok": "\033[32m"}
 
 WATCHING = re.compile(r"watching pr (\d+) in (\S+) for session (\S+),")
 
@@ -228,7 +230,9 @@ def main() -> None:
         head = head_branch(filedb.Db(Path(watcher["db_root"])), str(watcher["pr"])) or branch
         local = subprocess.run(["git", "-C", watcher["worktree"], "rev-parse", "--verify", "--quiet",
                                 "refs/heads/" + branch], capture_output=True, text=True)
-        tip = local.stdout.strip() or local.stderr.strip() or "missing"
+        tip = local.stdout.strip()
+        force = tip and subprocess.run(["git", "-C", watcher["worktree"], "merge-base", "--is-ancestor",
+                                        pr.get("head_sha", "?"), tip], capture_output=True).returncode != 0
         pushed = subprocess.run(["git", "-C", watcher["worktree"], "for-each-ref", "--points-at", tip,
                                  f"refs/remotes/*/{head}"], capture_output=True, text=True).stdout
         checkout = subprocess.run(["git", "-C", watcher["worktree"], "for-each-ref", "--format=%(worktreepath)",
@@ -239,12 +243,14 @@ def main() -> None:
             watching.append((
                 f"#{watcher['pr']}", watcher["session"][:8], activity.get(watcher["session"], "no session"),
                 f"blocked: {branch} is checked out in {checkout}" if checkout not in ("", watcher["worktree"])
+                else "local branch missing" if not tip
                 else "pushed, not yet seen by fairy" if pushed and tip != pr.get("head_sha")
                 else f"push {pr.get('head_sha', '?')[:12]}...{tip[:12]}" if tip != pr.get("head_sha")
                 else f"ok {verdict}" if review and verdict not in ISSUE_CLASSIFICATIONS
                 else f"FIX {verdict}" if review and watcher["session"] in working
                 else f"session stopped, {verdict} unfixed" if review
-                else "no review of this head", watcher["code"], branch, watcher["worktree"]))
+                else "no review of this head", watcher["code"], f"{'+' if force else ''}{branch}:{head}",
+                watcher["worktree"]))
     attached = {watcher["session"]: watcher["pr"] for watcher in running}
     history = watched_prs(args.registry)
     for config_dir, session in sessions:
@@ -266,7 +272,7 @@ def main() -> None:
             unnamed.append((short, doing, f"#{attached[session['sessionId']]}", name))
     print("\n".join(filter(None, (
         section("Watched PRs",
-                ("PR", "session id", "session state", "PR review state", "watcher code", "local branch",
+                ("PR", "session id", "session state", "PR review state", "watcher code", "push refspec",
                  "worktree"),
                 watching, color=sys.stdout.isatty() and not os.environ.get("NO_COLOR")),
         section("Sessions tagged watcher without a running watcher",

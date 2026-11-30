@@ -85,12 +85,14 @@ class WatcherStatusTests(unittest.TestCase):
             _git(repo, "branch", "ahead")
             _git(repo, "branch", "sent")
             _git(repo, "update-ref", "refs/remotes/fork/ff-sent", unpushed)
+            rewritten = _git(repo, "commit-tree", "-m", "rewritten", "4b825dc642cb6eb9a060e54bf8d69288fbee4904").strip()
+            _git(repo, "branch", "rewritten", rewritten)
             _git(repo, "worktree", "add", "--quiet", "-b", "elsewhere", str(Path(tmp) / "other"))
             db = filedb.Db(Path(tmp) / "db")
             registry = Path(tmp) / "watchers"
             (registry / "log").mkdir(parents=True)
             for number, state in ((1, "open"), (2, "open"), (3, "merged"), (4, "open"), (5, "open"), (7, "open"),
-                                  (8, "open")):
+                                  (8, "open"), (9, "open")):
                 db.push(filedb.ITEM_STATE, "pr", str(number), {
                     "state": state, "head_sha": pushed,
                     "html_url": f"https://forge.example/pulls/{number}"})
@@ -104,7 +106,8 @@ class WatcherStatusTests(unittest.TestCase):
                                               "review": {"classification": "major_issues"}})
             for number, branch, session in ((1, "pushed", "aaaaaaaa"), (2, "ahead", "bbbbbbbb"),
                                             (4, "gone", "dddddddd"), (5, "sent", "aaaaaaaa"),
-                                            (7, "pushed", "mmmmmmmm"), (8, "elsewhere", "mmmmmmmm")):
+                                            (7, "pushed", "mmmmmmmm"), (8, "elsewhere", "mmmmmmmm"),
+                                            (9, "rewritten", "mmmmmmmm")):
                 (registry / f"{number}~{branch}~{session}-full").write_text(json.dumps(
                     {"pr": number, "branch": branch, "worktree": str(repo), "session": f"{session}-full",
                      "db_root": str(db.root),
@@ -147,18 +150,20 @@ class WatcherStatusTests(unittest.TestCase):
                                  env={**os.environ, "PATH": f"{fake_bin}:/usr/bin:/bin"}).stdout
             self.assertEqual([re.split("  +", line.strip()) for line in out.splitlines()], [
                 ["Watched PRs"],
-                ["PR", "session id", "session state", "PR review state", "watcher code", "local branch",
+                ["PR", "session id", "session state", "PR review state", "watcher code", "push refspec",
                  "worktree"],
-                ["#1", "aaaaaaaa", "idle", "session stopped, moderate_issues unfixed", "current", "pushed",
-                 str(repo)],
-                ["#2", "bbbbbbbb", "busy", f"push {pushed[:12]}...{unpushed[:12]}", "old 30a71c6c", "ahead",
-                 str(repo)],
-                ["#4", "dddddddd", "idle", f"push {pushed[:12]}...missing", "old", "gone", str(repo)],
-                ["#5", "aaaaaaaa", "idle", "pushed, not yet seen by fairy", "old", "sent", str(repo)],
+                ["#1", "aaaaaaaa", "idle", "session stopped, moderate_issues unfixed", "current",
+                 "pushed:pushed", str(repo)],
+                ["#2", "bbbbbbbb", "busy", f"push {pushed[:12]}...{unpushed[:12]}", "old 30a71c6c",
+                 "ahead:ff-ahead", str(repo)],
+                ["#4", "dddddddd", "idle", "local branch missing", "old", "gone:gone", str(repo)],
+                ["#5", "aaaaaaaa", "idle", "pushed, not yet seen by fairy", "old", "sent:ff-sent", str(repo)],
                 ["#6", "jjjjjjjj", "idle", "waiting for fairy's scan", "old", "unseen", str(repo)],
-                ["#7", "mmmmmmmm", "working", "FIX major_issues", "old", "pushed", str(repo)],
+                ["#7", "mmmmmmmm", "working", "FIX major_issues", "old", "pushed:pushed", str(repo)],
                 ["#8", "mmmmmmmm", "working", f"blocked: elsewhere is checked out in {Path(tmp) / 'other'}",
-                 "old", "elsewhere", str(repo)],
+                 "old", "elsewhere:elsewhere", str(repo)],
+                ["#9", "mmmmmmmm", "working", f"push {pushed[:12]}...{rewritten[:12]}", "old",
+                 "+rewritten:rewritten", str(repo)],
                 [""],
                 ["Sessions tagged watcher without a running watcher"],
                 ["session id", "session state", "watched PRs", "session name"],

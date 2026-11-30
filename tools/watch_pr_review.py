@@ -143,6 +143,15 @@ def running_session(session: dict) -> tuple[str, str] | None:
                  for agent in json.loads(agents.stdout) if agent.get("sessionId") == session["id"]), None)
 
 
+def tag_session(session: dict, old: str, new: str) -> None:
+    """Rename the session by retag(), when it runs and is not tagged ``new``."""
+    running = running_session(session)
+    if running and not tagged(running[0], new):
+        name = retag(running[0], old, new)
+        send(running[1], {"type": "control", "action": "rename", "name": name})
+        log(f"named session {session['id']} {name!r}")
+
+
 def post(session: dict, text: str, resume: bool = False) -> bool:
     """Deliver ``text`` to the session as a user message. A session that
     no longer runs is resumed in the background to receive it when
@@ -435,11 +444,7 @@ def main() -> None:
 
     end_when_unregistered()
     register()
-    running = running_session(session)
-    if running and not tagged(running[0], "watcher"):
-        name = retag(running[0], "merged", "watcher")
-        send(running[1], {"type": "control", "action": "rename", "name": name})
-        log(f"named session {session['id']} {name!r}")
+    tag_session(session, "merged", "watcher")
     deadline = time.monotonic() + SCAN_WAIT
     while db is None and time.monotonic() < deadline:
         log(f"no fairy db knows PR {number} yet, waiting for the scan")

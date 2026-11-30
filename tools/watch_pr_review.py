@@ -129,9 +129,9 @@ def tagged(name: str, tag: str) -> bool:
 
 
 def retag(name: str, old: str, new: str) -> str:
-    """The session ``name`` with its ``old`` tag replaced by (``new``),
-    or with (``new``) appended when it carries none."""
-    return re.sub(rf"\([^)]*\b{old}s?\b[^)]*\)", f"({new})", name, flags=re.I) if tagged(name, old) \
+    """The session ``name`` with the word ``old`` in its tag replaced by
+    ``new``, or with (``new``) appended when it carries no ``old`` tag."""
+    return re.sub(rf"(\([^)]*)\b{old}s?\b", rf"\g<1>{new}", name, flags=re.I) if tagged(name, old) \
         else f"{name} ({new})".strip()
 
 

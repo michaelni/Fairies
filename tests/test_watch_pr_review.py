@@ -265,7 +265,7 @@ class WatchPrReviewTests(unittest.TestCase):
             session_socket.settimeout(10)
             with _watcher(tmp, session_name="old work (PR merged)"), session_socket.accept()[0] as received:
                 self.assertEqual(json.loads(received.makefile().readline()),
-                                 {"type": "control", "action": "rename", "name": "old work (watcher)"})
+                                 {"type": "control", "action": "rename", "name": "old work (PR watcher)"})
 
     @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
     def test_asks_for_a_rebase_of_a_branch_that_conflicts_with_the_base_or_repeats_its_commits(self) -> None:

@@ -53,7 +53,7 @@ watcher, with what the watcher logs say became of it; the sessions a
 running watcher is attached to that are not tagged watcher; and the
 sessions whose watched PRs are all merged while the session is pinned
 or not tagged merged. Of these, a running session not tagged merged is
-renamed: its watcher tag becomes (merged), else (merged) is appended.
+renamed: watcher in its tag becomes merged, else (merged) is appended.
 A tag is a word in the parentheses of the session name, as in
 "fix foo (watcher)" or "fix foo (PR merged)":
 

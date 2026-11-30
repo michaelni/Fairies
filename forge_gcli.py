@@ -105,7 +105,7 @@ from itertools import count
 from urllib.parse import quote, urlencode, urljoin
 
 import github_app
-from common import JsonValue, iso_to_dt
+from common import JsonValue, call_with_retry, iso_to_dt
 
 __all__ = [
     "AUTO_MERGE_CANCEL_EVENT",
@@ -420,6 +420,9 @@ def load_json(stdout: str, *, context: str) -> JsonValue:
     return values
 
 
+_GATEWAY_ERROR = re.compile(r"failed with code 50[234]\b")
+
+
 def gcli_api(
     args: argparse.Namespace,
     path: str,
@@ -431,11 +434,17 @@ def gcli_api(
     if all_pages:
         cmd.append("-a")
     cmd.append(path)
-    cp = run_gcli(args, cmd, verbose_threshold=verbose_threshold)
-    if cp.returncode != 0:
-        raise RuntimeError(
-            f"gcli api failed for {path!r} with exit code {cp.returncode}:\n{cp.stderr.strip()}"
-        )
+
+    def get() -> subprocess.CompletedProcess:
+        cp = run_gcli(args, cmd, verbose_threshold=verbose_threshold)
+        if cp.returncode != 0:
+            raise RuntimeError(
+                f"gcli api failed for {path!r} with exit code {cp.returncode}:\n{cp.stderr.strip()}"
+            )
+        return cp
+
+    cp = call_with_retry(get, retryable=lambda exc: bool(_GATEWAY_ERROR.search(str(exc))),
+                         what=f"gcli api {path}", attempts=5, first_delay_s=15)
     return load_json(cp.stdout, context=f"gcli api {path}")
 
 

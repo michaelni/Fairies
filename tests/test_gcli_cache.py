@@ -69,6 +69,7 @@ from gcli_cache import (  # noqa: E402
     Entry,
     EntryKey,
     FETCH,
+    GreenCi,
     MAX_REFETCH_ATTEMPTS,
     SCHEMA_VERSION,
     _list_pr_files_or_empty_on_500,
@@ -96,6 +97,7 @@ ISSUE_FIELDS = frozenset(f for (k, f) in FETCH if k == "issues")
 NOW = utc("2026-05-26T00:00:00Z")
 LIVE = utc("2026-05-21T10:00:00Z")
 MAX_AGE = timedelta(hours=24)
+GREEN_CI = GreenCi(head="1" * 40, expires=NOW, rows=[])
 
 
 class CountingFetcher:
@@ -474,10 +476,12 @@ class GetEndToEndTests(unittest.TestCase):
             "timeline": ({"old": True},),
             "commits": ({"sha": "old"},),
         }, updated_at=LIVE)
+        cache.entries[entry_key(ARGS, "pulls", "o", "r", 1)].green_ci = GREEN_CI
         fetchers = patch_fetch(self, **{"pulls.timeline": [[{"new": True}]]})
         call_get(cache, "pulls", fetchers, make_refetch([new]), ("timeline",), live=new)
         entry = cache.entries[entry_key(ARGS, "pulls", "o", "r", 1)]
         self.assertEqual(entry.updated_at, new)
+        self.assertIsNone(entry.green_ci)
         self.assertEqual(entry.fields["timeline"], ({"new": True},))
         self.assertNotIn("commits", entry.fields,
                          "stale sibling under old updated_at must be dropped")
@@ -486,9 +490,11 @@ class GetEndToEndTests(unittest.TestCase):
         cache = Cache()
         _seed_entry(cache, {"commits": ({"sha": "kept"},)},
                     comments_fetched_at=None)
+        cache.entries[entry_key(ARGS, "pulls", "o", "r", 1)].green_ci = GREEN_CI
         fetchers = patch_fetch(self)
         call_get(cache, "pulls", fetchers, make_refetch([LIVE]), ("timeline",))
         entry = cache.entries[entry_key(ARGS, "pulls", "o", "r", 1)]
+        self.assertEqual(entry.green_ci, GREEN_CI)
         self.assertEqual(entry.fields["commits"], ({"sha": "kept"},))
         self.assertIn("timeline", entry.fields)
         self.assertEqual(len(fetchers[("pulls", "commits")].calls), 0)

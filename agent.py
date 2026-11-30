@@ -595,6 +595,8 @@ def _scan_items(db, ns, kind, items, *, now, cache, self_login, forced_ns,
             prepared = fairy.safe_prepare_pr(
                 ns, item, now=now, self_login=self_login, wip_re=wip_re,
                 thread=thread,
+                cache_entry=cache.entries.get(
+                    gcli_cache.entry_key(ns, "pulls", ns.owner, ns.repo, number)),
                 posted_classification=(posted.get("review") or {}).get("classification"))
         else:
             try:

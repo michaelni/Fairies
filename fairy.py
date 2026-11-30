@@ -1226,32 +1226,31 @@ def get_pr_thread(
     )
 
 
-_green_ci: dict[tuple[str, str, str], tuple[datetime, list[ApiObject]]] = {}
-
-
-def list_commit_statuses(args: argparse.Namespace, ref: str, *,
+def list_commit_statuses(args: argparse.Namespace, ref: str,
+                         cache_entry: gcli_cache.Entry | None = None, *,
                          green_cached: bool = False) -> list[ApiObject]:
     """CI rows for ``ref``, less anything --simulate-past puts in the future.
 
-    green_cached: rows in which every context passed may be up to a day old
+    cache_entry:  of the PR whose head ``ref`` is; keeps the rows in
+                  which every context passed
+    green_cached: such kept rows may be up to a day old
     """
-    key = (args.owner, args.repo, ref)
     now = datetime.now(timezone.utc)
-    expires, rows = _green_ci.get(key, (now, []))
-    if green_cached and now < expires:
+    green = cache_entry and cache_entry.green_ci
+    if green_cached and green and green["head"] == ref and now < green["expires"]:
         logger.debug("CI of %s: all passed, cached until %s", ref,
-                     expires.isoformat(timespec="minutes"))
+                     green["expires"].isoformat(timespec="minutes"))
+        rows = green["rows"]
     else:
         rows = forge_gcli.list_commit_statuses(args, args.owner, args.repo, ref)
-        for expired in [k for k, (until, _) in _green_ci.items() if until <= now]:
-            del _green_ci[expired]
-        _green_ci.pop(key, None)
         states = [state for state, _ in effective_commit_statuses(rows).values()]
         # Not known: whether a forge can list the passed contexts of a
         # head before its other jobs have posted theirs. If it can, the
         # rows must also be checked for completeness.
-        if states and all(state in CI_PASSED_STATES for state in states):
-            _green_ci[key] = (now + timedelta(hours=random.uniform(12, 24)), rows)
+        if cache_entry:
+            cache_entry.green_ci = gcli_cache.GreenCi(
+                head=ref, expires=now + timedelta(hours=random.uniform(12, 24)), rows=rows,
+            ) if states and all(state in CI_PASSED_STATES for state in states) else None
     return filter_activity_after(
         rows, getattr(args, "simulate_past", None), "created_at", "updated_at",
     )
@@ -2541,6 +2540,7 @@ def prepare_pr(
     self_login: str | None,
     wip_re: re.Pattern[str],
     thread: tuple[list, list, list, list, dict] | Exception,
+    cache_entry: gcli_cache.Entry | None = None,
     posted_classification: str | None = None,
 ) -> Decision | PreparedPR:
     """``thread`` is ``pr``'s (reviews, comments, review comments,
@@ -2782,7 +2782,7 @@ def prepare_pr(
         blocked_ctxs: tuple[str, ...] = ()
         ci_pending = False
         if head_ref_for_ci:
-            raw_for_ci = list_commit_statuses(args, head_ref_for_ci)
+            raw_for_ci = list_commit_statuses(args, head_ref_for_ci, cache_entry)
             ci_pending = has_pending_ci(raw_for_ci)
             fd = build_ci_failure_details(
                 raw_for_ci, base_url=pr.get("html_url") or ""
@@ -2850,7 +2850,7 @@ def prepare_pr(
             # counts it) deliberately falls through so the PR is
             # reconsidered for review (regression: FFmpeg #20148 sat
             # skipped forever after force-pushes voided the approval).
-            statuses = list_commit_statuses(args, head_ref, green_cached=True)
+            statuses = list_commit_statuses(args, head_ref, cache_entry, green_cached=True)
             cancelled_ctxs, blocked_ctxs = _contexts_needing_a_human(number, statuses)
             return skip(
                 f"already approved by {self_login}",
@@ -2885,7 +2885,7 @@ def prepare_pr(
     # for that skip.
     last_self_nonapproval = get_last_self_nonapproval_activity(reviews, comments, review_comments, self_login)
     quiet = last_self_nonapproval is not None and last_activity <= last_self_nonapproval
-    raw_status_list = list_commit_statuses(args, head_ref, green_cached=quiet)
+    raw_status_list = list_commit_statuses(args, head_ref, cache_entry, green_cached=quiet)
     cancelled_ctxs, blocked_ctxs = _contexts_needing_a_human(number, raw_status_list)
     pending = has_pending_ci(raw_status_list)
 
@@ -3008,6 +3008,7 @@ def safe_prepare_pr(
     self_login: str | None,
     wip_re: re.Pattern[str],
     thread: tuple[list, list, list, list, dict] | Exception,
+    cache_entry: gcli_cache.Entry | None = None,
     posted_classification: str | None = None,
 ) -> PreparedItem:
     try:
@@ -3018,6 +3019,7 @@ def safe_prepare_pr(
             self_login=self_login,
             wip_re=wip_re,
             thread=thread,
+            cache_entry=cache_entry,
             posted_classification=posted_classification,
         )
     except Exception as exc:

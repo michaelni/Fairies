@@ -40,7 +40,8 @@ comment, so they are kept by comment id and age out on their own
 ``reactions_max_age``. The stable-fetch loop in
 :func:`get` brackets the field fetches between two ``updated_at``
 reads and retries on advance, so what we store is internally
-consistent with the stamped timestamp.
+consistent with the stamped timestamp. The ``green_ci`` an entry's
+user keeps on it lasts until ``updated_at`` moves.
 """
 from __future__ import annotations
 
@@ -53,7 +54,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, TypedDict
 
 from common import atomic_write_pickle, default_cache_path, iso_to_dt
 import forge_gcli
@@ -164,6 +165,13 @@ def side_cache_path(args: argparse.Namespace, kind: str) -> Path:
         f"{forge_type}_{account}_{args.owner}_{args.repo}_{kind}.pkl")
 
 
+class GreenCi(TypedDict):
+    """The CI rows of ``head``, every context of which passed."""
+    head: str
+    expires: datetime
+    rows: list[dict]
+
+
 @dataclass
 class Entry:
     updated_at: datetime
@@ -171,6 +179,7 @@ class Entry:
     comments_fetched_at: datetime | None      # TTL anchor for EDIT_PRONE
     fields: dict[str, tuple[dict, ...]] = field(default_factory=dict)
     reactions_fetched_at: datetime | None = None   # last full reactions sweep
+    green_ci: GreenCi | None = None
 
 
 @dataclass
@@ -348,5 +357,6 @@ def get(
                         len(merged[name]))
             forge_gcli.attach_reactions(args, owner, repo, list(merged[name]), scope, known)
     reactions_stamp = now if sweep_reactions or old is None else old.reactions_fetched_at
-    cache.entries[key] = Entry(t0, now, stamp, merged, reactions_stamp)
+    cache.entries[key] = Entry(t0, now, stamp, merged, reactions_stamp,
+                               old.green_ci if keep_siblings else None)
     return item, {f: merged[f] for f in fields}

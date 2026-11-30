@@ -157,32 +157,40 @@ class GreenCiCacheTests(unittest.TestCase):
     """CI that had all passed is not asked for again while the PR is
     skipped whatever it says; anything else asks the forge every time."""
 
-    def forge_requests(self, head_sha: str, statuses: list,
-                       approved: bool = True) -> int:
-        """How often two prepares of one PR ask the forge for its CI."""
+    def forge_requests(self, statuses: list, approved: bool = True) -> int:
+        """How often two prepares of one PR, its cache saved and loaded
+        in between as by a restart, ask the forge for its CI."""
         approval = {**APPROVAL, "user": {"login": "fairy"}}
-        with mock.patch.object(forge_gcli, "list_commit_statuses",
-                               return_value=statuses) as forge, \
+        ns = pr_ns()
+        key = gcli_cache.entry_key(ns, "pulls", ns.owner, ns.repo, 1)
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(forge_gcli, "list_commit_statuses",
+                                  return_value=statuses) as forge, \
                 mock.patch.object(fairy, "get_auto_merge_info", return_value="no"):
+            path = Path(tmp) / "pulls.pkl"
+            gcli_cache.save_cache(path, gcli_cache.Cache(
+                entries={key: gcli_cache.Entry(NOW, NOW, NOW)}))
             for _ in range(2):
+                cache = gcli_cache.load_cache(path)
                 fairy.prepare_pr(
-                    pr_ns(), {**open_pr(), "head": {"sha": head_sha}},
+                    ns, {**open_pr(), "head": {"sha": "1" * 40}},
                     now=NOW, self_login="fairy", wip_re=fairy.compile_wip_regex([]),
-                    thread=([approval] * approved, [HUMAN_COMMENT], [], [], {}))
+                    thread=([approval] * approved, [HUMAN_COMMENT], [], [], {}),
+                    cache_entry=cache.entries[key])
+                gcli_cache.save_cache(path, cache)
         return forge.call_count
 
     def test_passed_ci_of_an_approved_pr_is_asked_once(self) -> None:
-        self.assertEqual(self.forge_requests("green-approved", GREEN_CI), 1)
+        self.assertEqual(self.forge_requests(GREEN_CI), 1)
 
     def test_failed_running_and_absent_ci_are_asked_every_time(self) -> None:
         for name, statuses in (("failed", FAILING_CI), ("running", PENDING_CI),
                                ("absent", [])):
             with self.subTest(name):
-                self.assertEqual(self.forge_requests(name, statuses), 2)
+                self.assertEqual(self.forge_requests(statuses), 2)
 
     def test_a_pr_that_may_be_reviewed_is_asked_every_time(self) -> None:
-        self.assertEqual(self.forge_requests("green-open", GREEN_CI,
-                                             approved=False), 2)
+        self.assertEqual(self.forge_requests(GREEN_CI, approved=False), 2)
 
 
 class MissingCiGateTests(PrepareCase):

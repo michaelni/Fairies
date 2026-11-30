@@ -376,7 +376,7 @@ def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
         except BadRequestError as exc:
             if exc.param == "background_options.continuation_id" and busy_refusals <= MAX_BUSY_ID_WAITS:
                 busy_refusals += 1
-                logger.warning("%s: continuation id refused %d times (%s)", what, busy_refusals, exc)
+                logger.info("%s: continuation id refused %d times (%s)", what, busy_refusals, exc)
                 if busy_refusals <= MAX_BUSY_ID_WAITS:
                     time.sleep(2.0 ** (busy_refusals - 1))
                 else:

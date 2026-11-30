@@ -121,6 +121,7 @@ TIER_KWARGS = ("service_tier", "background", "extra_body")
 CONTENT_FLAG_ERROR_CODES = ("cyber_policy", "invalid_prompt")
 
 MAX_FLEX_REFUSALS = 3
+MAX_BUSY_ID_WAITS = 6
 
 # TCP keepalive for every OpenAI HTTP connection. The main
 # ``responses.create`` call is non-streaming, so zero bytes arriving for
@@ -354,7 +355,8 @@ def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
     ``kwargs`` moves to the next of ``fallbacks.tier_kwargs`` when the
     model does not support its service tier or completion window, or flex
     capacity was refused ``MAX_FLEX_REFUSALS`` times. A continuation id
-    refused as busy twice is replaced in ``kwargs``.
+    refused as busy is retried ``MAX_BUSY_ID_WAITS`` times, after 1s and
+    then after twice the previous wait, then replaced in ``kwargs``.
     """
     fallbacks = fallbacks or TierFallbacks()
     flex_refusals = 0
@@ -372,11 +374,11 @@ def create_response(client: OpenAI, kwargs: ResponseKwargs, *,
                 raise
             refusal, log_refusal = exc, logger.warning
         except BadRequestError as exc:
-            if exc.param == "background_options.continuation_id" and busy_refusals < 2:
+            if exc.param == "background_options.continuation_id" and busy_refusals <= MAX_BUSY_ID_WAITS:
                 busy_refusals += 1
                 logger.warning("%s: continuation id refused %d times (%s)", what, busy_refusals, exc)
-                if busy_refusals == 1:
-                    time.sleep(10.0)
+                if busy_refusals <= MAX_BUSY_ID_WAITS:
+                    time.sleep(2.0 ** (busy_refusals - 1))
                 else:
                     kwargs["extra_body"]["background_options"]["continuation_id"] = (
                         fallbacks.replace_continuation_id())

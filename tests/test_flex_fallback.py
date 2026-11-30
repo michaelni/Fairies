@@ -335,12 +335,12 @@ class BackgroundResponseTests(unittest.TestCase):
         openai_reviewer.cancel_background_responses()
         cancel_of(client).assert_called_once()
 
-    def test_tool_rounds_leave_a_continuation_id_that_was_refused_as_busy_twice(self, sleep: mock.Mock) -> None:
+    def test_tool_rounds_leave_a_continuation_id_that_stays_busy(self, sleep: mock.Mock) -> None:
         busy = bad_request(
             "background_options.continuation_id",
             "This continuation_id already has the maximum number of queued or running requests.")
         sent_ids = []
-        answers = [busy, busy, shell_call_response("r1"), final_response("r2")]
+        answers = [busy] * 7 + [shell_call_response("r1"), busy, final_response("r2")]
 
         def create(**kwargs: object) -> object:
             sent_ids.append(kwargs["extra_body"]["background_options"]["continuation_id"])
@@ -354,8 +354,8 @@ class BackgroundResponseTests(unittest.TestCase):
         with mock.patch.object(openai_reviewer.uuid, "uuid4", return_value=mock.Mock(hex="1" * 32)):
             run_tool_rounds(client, {"model": "gpt-x", "background": True, "extra_body": {
                 "background_options": {"completion_window": "2h", "continuation_id": "0" * 32}}})
-        self.assertEqual(["0" * 32, "0" * 32, "1" * 32, "1" * 32], sent_ids)
-        sleep.assert_called_once_with(10.0)
+        self.assertEqual(["0" * 32] * 7 + ["1" * 32] * 3, sent_ids)
+        self.assertEqual([1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 1.0], [call.args[0] for call in sleep.call_args_list])
 
     def test_tool_rounds_repeat_the_background_options(self, sleep: mock.Mock) -> None:
         background = {"background": True, "extra_body": {"background_options": {

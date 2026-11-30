@@ -665,7 +665,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--podman-parallel-tool-calls",
         action="store_true",
-        help="Allow several shell calls per follow-up round.",
+        help="Allow several shell calls per round.",
     )
     p.add_argument(
         "--shared-containers",

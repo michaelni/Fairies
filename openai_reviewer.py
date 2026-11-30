@@ -449,8 +449,7 @@ def run_responses_resolving_podman_shell(
     ``function_call_output`` so the model can recover.
 
     ``max_tool_rounds <= 0`` means no cap on the number of rounds.
-    ``parallel_tool_calls=False`` forces one shell call per follow-up round
-    (round 1 is never forced).
+    ``parallel_tool_calls=False`` forces one shell call per round.
 
     With ``debug_dir`` set, EVERY round's response is dumped (paired with
     the exact kwargs that produced it), not just the final one -- the
@@ -509,6 +508,8 @@ def run_responses_resolving_podman_shell(
             else:
                 return resp
 
+    if not parallel_tool_calls:
+        initial_kwargs = {**initial_kwargs, "parallel_tool_calls": False}
     response = create_and_dump(initial_kwargs, what)
     previous_kwargs = initial_kwargs
     rounds = 0
@@ -570,8 +571,8 @@ def run_responses_resolving_podman_shell(
             "previous_response_id": rid,
             "input": output_items,
         }
-        if not parallel_tool_calls:
-            follow["parallel_tool_calls"] = False
+        if "parallel_tool_calls" in initial_kwargs:
+            follow["parallel_tool_calls"] = initial_kwargs["parallel_tool_calls"]
         tools = initial_kwargs.get("tools")
         if tools is not None:
             follow["tools"] = tools

@@ -143,7 +143,7 @@ class RunPodmanShellLoopTests(unittest.TestCase):
         self.assertEqual("resp_1", follow["previous_response_id"])
         self.assertEqual(1, len(follow["input"]))
         self.assertEqual("function_call_output", follow["input"][0]["type"])
-        self.assertEqual(False, follow.get("parallel_tool_calls"))
+        self.assertEqual([False, False], [create.get("parallel_tool_calls") for create in creates])
 
     def test_parallel_flag_lifts_serial_forcing(self) -> None:
         session = mock.Mock(spec=lc.ContainerShellSession)
@@ -185,7 +185,9 @@ class RunPodmanShellLoopTests(unittest.TestCase):
                 verbose=False,
                 parallel_tool_calls=True,
             )
-        self.assertNotIn("parallel_tool_calls", creates[1])
+        self.assertEqual(2, len(creates))
+        for create in creates:
+            self.assertNotIn("parallel_tool_calls", create)
 
     def test_every_round_is_dumped_with_its_own_kwargs(self) -> None:
         # Regression: only the final response used to be dumped, losing the

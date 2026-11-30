@@ -268,6 +268,19 @@ class WatchPrReviewTests(unittest.TestCase):
                                  {"type": "control", "action": "rename", "name": "old work (PR watcher)"})
 
     @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
+    def test_tags_the_session_merged_in_place_of_watcher_once_the_pr_is_merged(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, \
+                socket.socket(socket.AF_UNIX) as session_socket:
+            session_socket.bind(str(Path(tmp) / f"{SESSION_PID}.sock"))
+            session_socket.listen()
+            session_socket.settimeout(10)
+            with _watcher(tmp, session_name="work (PR watcher)") as (_, db):
+                db.push(filedb.ITEM_STATE, "pr", "7", {"state": "merged"})
+                with session_socket.accept()[0] as received:
+                    self.assertEqual(json.loads(received.makefile().readline()),
+                                     {"type": "control", "action": "rename", "name": "work (PR merged)"})
+
+    @unittest.skipUnless(shutil.which("git") and hasattr(os, "fork"), "git and fork required")
     def test_asks_for_a_rebase_of_a_branch_that_conflicts_with_the_base_or_repeats_its_commits(self) -> None:
         with tempfile.TemporaryDirectory(prefix="watch-pr-review-") as tmp, \
                 socket.socket(socket.AF_UNIX) as session_socket:

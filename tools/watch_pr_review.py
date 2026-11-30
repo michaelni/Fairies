@@ -63,7 +63,8 @@ skipped the PR in that state only for its recent activity, or passed it
 but keeps the unsent verdict it has. A change of
 a ref ends the wait for the next poll.
 
-It tags the session's name (watcher), in place of a (merged) tag.
+It tags the session's name (watcher), in place of merged, and once
+the PR is merged (merged), in place of watcher.
 
 While it runs, ~/.fairy/watchers/<pr>~<session id>~<pid> holds its
 details as JSON and ~/.fairy/watchers/log/pr-<pr>.log its log. It
@@ -520,6 +521,7 @@ def main() -> None:
                 if failed:
                     post(session, f"PR #{number} is merged and its watcher has ended. "
                          f"{len(failed)} cleanup lines failed and stay in {cleanup}.")
+                tag_session(session, "watcher", "merged")
             return
         for token, _, ticket in tickets(db, number):
             llm_at = ticket.get("llm_at")

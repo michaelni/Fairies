@@ -123,7 +123,7 @@ def load_api_key(env_var: str) -> str | None:
     return dotenv_values(".env").get(env_var)
 
 
-def _retry_delay(exc: Exception, attempt: int) -> float:
+def _retry_delay(exc: Exception, attempt: int, first_delay_s: float) -> float:
     response = getattr(exc, "response", None)
     headers = getattr(response, "headers", None)
     if headers is not None:
@@ -136,13 +136,14 @@ def _retry_delay(exc: Exception, attempt: int) -> float:
                 return max(0.5, float(retry_after))
             except (TypeError, ValueError):
                 pass
-    return min(60.0, max(1.0, 2.0 ** attempt))
+    return min(60.0, first_delay_s * 2.0 ** attempt)
 
 
 def call_with_retry(func: Callable[[], T], *, retryable: Callable[[Exception], bool],
-                    what: str, attempts: int = 30) -> T:
+                    what: str, attempts: int = 30, first_delay_s: float = 1.0) -> T:
     """Return ``func()``, retrying up to ``attempts`` times on exceptions
-    ``retryable`` accepts; ``what`` names the call in logs."""
+    ``retryable`` accepts; ``what`` names the call in logs. The delay
+    starts at ``first_delay_s`` and doubles per retry, capped at 60s."""
     attempt = 0
     while True:
         try:
@@ -150,7 +151,7 @@ def call_with_retry(func: Callable[[], T], *, retryable: Callable[[Exception], b
         except Exception as exc:
             if attempt >= attempts or not retryable(exc):
                 raise
-            delay = _retry_delay(exc, attempt)
+            delay = _retry_delay(exc, attempt, first_delay_s)
             logger.debug("%s during %s; retrying in %.3fs", type(exc).__name__, what, delay)
             time.sleep(delay)
             attempt += 1

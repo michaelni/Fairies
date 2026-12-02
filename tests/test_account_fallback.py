@@ -1,0 +1,175 @@
+"""
+/*
+ * Copyright (C) 2026 Michael Niedermayer
+ *
+ * This file is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ *
+ * This file is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License version 2 for more details.
+ *
+ * Additional permission:
+ *
+ * Michael Niedermayer is permitted to relicense this file, in whole or
+ * in part, under any version of the GNU General Public License, the GNU
+ * Affero General Public License, or the GNU Lesser General Public License
+ * published by the Free Software Foundation.
+ *
+ * This additional permission is personal to Michael Niedermayer.  It is
+ * not transferable and does not grant any other person permission to
+ * relicense this file under a different license.
+ *
+ * This additional permission may be removed from modified copies of this
+ * file.  Removal of this additional permission does not affect the
+ * licensing of the file under the GNU General Public License version 2.
+ */
+
+account_fallback: an account over its allowance limit is held and not
+chosen, a reviewer runs on its first usable account, and a fallback
+stands in only for the failures it is configured for."""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from account_fallback import (Account, Attempt, Choice, Outcome,  # noqa: E402
+                              next_account, usable_at)
+
+EXHAUSTED, CYBER, FAILED = (Outcome.ALLOWANCE_EXHAUSTED, Outcome.CYBER_FLAGGED,
+                            Outcome.TURN_FAILED)
+NOW = 1_000_000.0
+MINUTE, HOUR, WEEK = 60, 3600, 7 * 24 * 3600
+
+
+def _use(remaining: float | None, *, ago: float = 0,
+         resets_in: float | None = None) -> Attempt:
+    return Attempt(
+        time=NOW - ago, remaining_allowance=remaining,
+        allowance_resets_at=None if resets_in is None else NOW - ago + resets_in)
+
+
+def _account(name: str, fallback: int = 0, fallback_for: tuple[Outcome, ...] = (),
+             *log: Attempt, limit: float = 1.0, turn_attempts: int = 4) -> Account:
+    return Account(name=name, fallback=fallback, fallback_for=frozenset(fallback_for),
+                   turn_attempts=turn_attempts if not fallback else 1,
+                   allowance_limit=limit, log=log)
+
+
+class UsableAtTests(unittest.TestCase):
+    def test_an_account_within_its_limit_is_usable(self) -> None:
+        for log, limit in (((), 1.0), ((_use(None),), 0.9), ((_use(0.5),), 0.9),
+                           ((_use(0.11),), 0.9), ((_use(0.01),), 1.0),
+                           ((_use(0.0), _use(None)), 1.0)):
+            with self.subTest(log=log, limit=limit):
+                self.assertEqual(0, usable_at(log, limit))
+
+    def test_an_account_over_its_limit_is_held_until_its_reset(self) -> None:
+        self.assertEqual(NOW + 5 * HOUR, usable_at((_use(0.1, resets_in=5 * HOUR),), 0.9))
+        self.assertEqual(NOW + 5 * HOUR, usable_at((_use(0.0, resets_in=5 * HOUR),), 1.0))
+
+    def test_without_a_reset_the_hold_doubles_per_use_over_the_limit(self) -> None:
+        for uses, hold in ((1, 15 * MINUTE), (2, 30 * MINUTE), (5, 4 * HOUR),
+                           (40, WEEK)):
+            with self.subTest(uses=uses):
+                self.assertEqual(NOW + hold, usable_at((_use(0.0),) * uses, 1.0))
+
+    def test_a_use_within_the_limit_ends_the_doubling(self) -> None:
+        self.assertEqual(NOW + 15 * MINUTE,
+                         usable_at((_use(0.0), _use(0.0), _use(0.5), _use(0.0)), 1.0))
+
+    def test_a_reset_that_passed_leaves_the_doubling(self) -> None:
+        self.assertEqual(NOW + 30 * MINUTE,
+                         usable_at((_use(0.0), _use(0.0, resets_in=-HOUR)), 1.0))
+
+
+class NextAccountTests(unittest.TestCase):
+    """The stage: a reviewer on two logins, the second limited to 90% of
+    its allowance, a cyber fallback and a fallback for every failure."""
+
+    def _stage(self, first: tuple[Attempt, ...] = (), second: tuple[Attempt, ...] = (),
+               cyber: tuple[Attempt, ...] = (), last: tuple[Attempt, ...] = ()
+               ) -> list[Account]:
+        return [_account("codex:sol", 0, (), *first),
+                _account("codex:sol+second", 0, (), *second, limit=0.9),
+                _account("codex:luna", 1, (CYBER,), *cyber),
+                _account("openai:sol", 2, (EXHAUSTED, CYBER, FAILED), *last)]
+
+    def test_the_first_account_within_its_allowance_runs(self) -> None:
+        spent, over_limit = (_use(0.0, resets_in=HOUR),), (_use(0.05, resets_in=HOUR),)
+        for stage, index in ((self._stage(), 0),
+                             (self._stage(first=spent), 1),
+                             (self._stage(first=spent, second=(_use(0.2),)), 1),
+                             (self._stage(first=spent, second=over_limit), 3),
+                             (self._stage(first=(_use(0.05),), second=over_limit), 0)):
+            with self.subTest(index=index):
+                self.assertEqual(Choice(index=index), next_account(stage, [], NOW))
+
+    def test_a_hold_that_ended_frees_the_account(self) -> None:
+        stage = self._stage(first=(_use(0.0, ago=2 * HOUR, resets_in=HOUR),))
+        self.assertEqual(Choice(index=0), next_account(stage, [], NOW))
+
+    def test_every_account_held_names_them(self) -> None:
+        spent = (_use(0.0, resets_in=HOUR),)
+        self.assertEqual(
+            Choice(index=None, held=(0, 1, 3)),
+            next_account(self._stage(first=spent, second=spent, last=spent), [], NOW))
+
+    def test_an_exhaustion_of_this_stage_outweighs_the_log(self) -> None:
+        self.assertEqual(Choice(index=1),
+                         next_account(self._stage(), [(0, EXHAUSTED)], NOW))
+        self.assertEqual(Choice(index=3),
+                         next_account(self._stage(), [(0, EXHAUSTED), (1, EXHAUSTED)], NOW))
+
+    def test_a_failed_turn_is_tried_again_until_the_attempts_are_spent(self) -> None:
+        self.assertEqual(Choice(index=0), next_account(self._stage(), [(0, FAILED)] * 3, NOW))
+        self.assertEqual(Choice(index=3), next_account(self._stage(), [(0, FAILED)] * 4, NOW))
+
+    def test_the_attempts_count_across_the_reviewers_accounts(self) -> None:
+        attempts = [(0, FAILED), (0, FAILED), (0, EXHAUSTED), (1, FAILED)]
+        self.assertEqual(Choice(index=1), next_account(self._stage(), attempts, NOW))
+        self.assertEqual(Choice(index=3),
+                         next_account(self._stage(), [*attempts, (1, FAILED)], NOW))
+
+    def test_a_cyber_flag_goes_to_the_cyber_fallback_at_once(self) -> None:
+        self.assertEqual(Choice(index=2), next_account(self._stage(), [(0, CYBER)], NOW))
+
+    def test_a_cyber_fallback_out_of_allowance_leaves_the_next_one(self) -> None:
+        stage = self._stage(cyber=(_use(0.0, resets_in=HOUR),))
+        self.assertEqual(Choice(index=3), next_account(stage, [(0, CYBER)], NOW))
+        self.assertEqual(Choice(index=3),
+                         next_account(self._stage(), [(0, CYBER), (2, EXHAUSTED)], NOW))
+
+    def test_a_cyber_flag_without_a_fallback_for_it_is_tried_again(self) -> None:
+        stage = self._stage()[:2]
+        self.assertEqual(Choice(index=0), next_account(stage, [(0, CYBER)] * 3, NOW))
+        self.assertEqual(Choice(index=None), next_account(stage, [(0, CYBER)] * 4, NOW))
+
+    def test_a_fallback_gets_one_attempt_and_the_stage_moves_forward_only(self) -> None:
+        self.assertEqual(Choice(index=3),
+                         next_account(self._stage(), [(0, CYBER), (2, CYBER)], NOW))
+        self.assertEqual(Choice(index=3),
+                         next_account(self._stage(), [(0, CYBER), (2, FAILED)], NOW))
+        self.assertEqual(Choice(index=None),
+                         next_account(self._stage(), [(0, CYBER), (2, FAILED), (3, FAILED)],
+                                      NOW))
+        self.assertEqual(Choice(index=None),
+                         next_account(self._stage(), [(0, EXHAUSTED), (1, EXHAUSTED),
+                                                      (3, FAILED)], NOW))
+
+    def test_a_draft_reviewer_out_of_allowance_has_no_one_to_stand_in(self) -> None:
+        stage = self._stage()[:3]
+        self.assertEqual(Choice(index=None, held=(0, 1)),
+                         next_account(stage, [(0, EXHAUSTED), (1, EXHAUSTED)], NOW))
+
+
+if __name__ == "__main__":
+    unittest.main()

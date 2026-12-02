@@ -100,7 +100,17 @@ def _split_spec_options(spec: str) -> tuple[str, dict[str, str]]:
     return ":".join(head), dict(o.split("=", 1) for o in opts)
 
 
-def make_reviewer(
+def make_reviewer(spec: str, **on_account_args: object) -> Reviewer:
+    """Build a ``Reviewer`` from ``SPEC[|SPEC]...``, each
+    ``provider:model[@effort][:key=value]`` (``_reviewer_on_account``):
+    the first is the reviewer, the others its ``alternates``."""
+    reviewer, *alternates = (_reviewer_on_account(on_account, **on_account_args)
+                             for on_account in spec.split("|"))
+    reviewer.alternates = tuple(alternates)
+    return reviewer
+
+
+def _reviewer_on_account(
     spec: str,
     *,
     args: argparse.Namespace,
@@ -115,7 +125,9 @@ def make_reviewer(
     """Build a ``Reviewer`` from a ``provider:model[@effort][:key=value]``
     spec.
 
-    Options select a credential other than the deployment default, so
+    ``allowance-limit=SHARE`` is the share of the account's allowance the
+    reviewer may use, 1 when not given.
+    Other options select a credential other than the deployment default, so
     one spec can name e.g. the same codex model on a different login:
     ``codex-home=DIR`` / ``agy-home=DIR`` / ``grok-home=DIR`` /
     ``claude-home=DIR`` override the program's --<provider>-home, ``api-key-env=VAR``
@@ -169,18 +181,25 @@ def make_reviewer(
     cli_home = options.pop(f"{provider}-home", None) if provider in CLI_BACKENDS else None
     api_key_env = (options.pop("api-key-env", None)
                    if provider in ANTHROPIC_ENDPOINTS or provider == "gemini" else None)
+    try:
+        allowance_limit = float(options.pop("allowance-limit", 1))
+    except ValueError as exc:
+        raise SystemExit(f"--model {spec!r}: allowance-limit: {exc}")
+    if not 0 < allowance_limit <= 1:
+        raise SystemExit(f"--model {spec!r}: allowance-limit {allowance_limit} "
+                         f"is not a share above 0 up to 1")
     if options:
         raise SystemExit(
             f"--model {spec!r}: unsupported option(s): {', '.join(sorted(options))}"
         )
 
     if provider == "openai":
-        return OpenAIReviewer(
+        reviewer = OpenAIReviewer(
             args, resources, model=model, role=role, effort=effort,
             max_output_tokens=max_output_tokens, service_tier=service_tier,
             verbosity=verbosity,
         )
-    if provider in ANTHROPIC_ENDPOINTS or provider == "gemini":
+    elif provider in ANTHROPIC_ENDPOINTS or provider == "gemini":
         if provider == "gemini":
             from gemini_reviewer import GeminiReviewer as reviewer_class
             endpoint = {}
@@ -191,7 +210,7 @@ def make_reviewer(
         if api_key_env:
             endpoint["api_key_env"] = api_key_env
         try:
-            return reviewer_class(
+            reviewer = reviewer_class(
                 model,
                 name=f"{provider}:{model}" + (f"+{api_key_env}" if api_key_env else ""),
                 role=role,
@@ -208,7 +227,7 @@ def make_reviewer(
             )
         except ValueError as exc:  # invalid @effort suffix
             raise SystemExit(f"--model {spec!r}: {exc}")
-    if provider in CLI_BACKENDS:
+    elif provider in CLI_BACKENDS:
         if getattr(args, f"{provider}_host", None) is None:
             raise SystemExit(
                 f"--model {spec!r}: {provider} requires --{provider}-host "
@@ -232,7 +251,7 @@ def make_reviewer(
                 reasoning_summary=args.reasoning_summary,
             )
         try:
-            return CLI_BACKENDS[provider](
+            reviewer = CLI_BACKENDS[provider](
                 model, name=name,
                 cli_bin=getattr(args, f"{provider}_bin"),
                 home=cli_home or getattr(args, f"{provider}_home"),
@@ -243,7 +262,10 @@ def make_reviewer(
             )
         except ValueError as exc:  # invalid @effort suffix
             raise SystemExit(f"--model {spec!r}: {exc}")
-    raise SystemExit(f"--model {spec!r}: unknown provider {provider!r} (use openai/anthropic/zai/openrouter/gemini/codex/agy/grok/claude)")
+    else:
+        raise SystemExit(f"--model {spec!r}: unknown provider {provider!r} (use openai/anthropic/zai/openrouter/gemini/codex/agy/grok/claude)")
+    reviewer.allowance_limit = allowance_limit
+    return reviewer
 
 
 def run_triage(triager: Reviewer, ctx: ReviewContext) -> dict[str, object] | None:

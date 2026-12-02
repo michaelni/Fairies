@@ -122,6 +122,17 @@ class ModelEnsembleOptionTests(unittest.TestCase):
                              "--codex-host", "fairy@codexbox")
                 self.assertEqual(wrapper.CLI_BACKENDS["codex"].max_patch_bytes, args.max_patch_bytes)
 
+    def test_another_account_of_a_reviewer_is_checked_like_the_other_models(self) -> None:
+        spec = "code_review=zai:glm-5.3|codex:gpt-5.6-sol@low:codex-home=/second|openai:gpt-5.4"
+        with self.assertRaises(SystemExit):
+            parse("--extra-model", spec, "--combine-model", "zai:glm-5.3")
+        with mock.patch.object(wrapper.sys, "argv", [
+                "pr_review_wrapper.py", "--model", spec, "--codex-host", "fairy@codexbox"]):
+            args = wrapper.parse_args()
+        self.assertEqual(wrapper.CLI_BACKENDS["codex"].max_patch_bytes, args.max_patch_bytes)
+        self.assertEqual(["zai:glm-5.3", "codex:gpt-5.6-sol@low:codex-home=/second",
+                          "openai:gpt-5.4"], args.reviewer_specs)
+
     def test_a_grok_model_needs_a_grok_host(self) -> None:
         with self.assertRaises(SystemExit):
             parse("--extra-model", "grok:grok-4.7",

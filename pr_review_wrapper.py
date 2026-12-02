@@ -229,7 +229,9 @@ def parse_args() -> argparse.Namespace:
         help="Reviewer for the main review pass, e.g. 'openai:gpt-5.4' or "
              "'code_review=anthropic:claude-opus-4'. 'PROMPT=' picks the prompt "
              f"it runs ({', '.join(REVIEW_PROMPTS)}, default {REVIEW_PROMPTS[0]}); "
-             "--task issue takes no prompt.",
+             "--task issue takes no prompt. Every reviewer option takes "
+             "'A|B' to run B while the allowance of A's account is used up, "
+             "and ':allowance-limit=0.9' to use only that share of it.",
     )
     p.add_argument(
         "--extra-model",
@@ -779,12 +781,14 @@ def parse_args() -> argparse.Namespace:
                        *(("--allowed-model", s) for s in args.allowed_model)):
         if spec and "=" in spec:
             p.error(f"{flag} {spec!r}: the prompt of this pass is fixed by the flag")
-    all_specs = [s for s in (args.model, *args.extra_model, args.combine_model,
-                             args.triage_model, args.vet_model, *args.allowed_model,
-                             args.fallback_model, args.cyber_fallback_model)
-                 if s]
+    args.reviewer_specs = [
+        on_account
+        for s in (args.model, *args.extra_model, args.combine_model,
+                  args.triage_model, args.vet_model, *args.allowed_model,
+                  args.fallback_model, args.cyber_fallback_model) if s
+        for on_account in s.split("|")]
     for cli, reviewer in CLI_BACKENDS.items():
-        specs = [s for s in all_specs if s.startswith(f"{cli}:")]
+        specs = [s for s in args.reviewer_specs if s.startswith(f"{cli}:")]
         if specs and getattr(args, f"{cli}_host") is None:
             p.error(
                 f"{cli} model(s) {', '.join(specs)} require --{cli}-host "
@@ -1454,12 +1458,8 @@ def main() -> int:
     stop_containers_and_responses_on_termination()
 
     # OPENAI_API_KEY is only required when an OpenAI backend actually runs.
-    model_specs = [
-        s for s in (args.model, *args.extra_model, args.triage_model,
-                    args.combine_model, args.vet_model, *args.allowed_model)
-        if s
-    ]
-    openai_provider_requested = any(s.startswith("openai:") for s in model_specs)
+    openai_provider_requested = any(
+        s.startswith("openai:") for s in args.reviewer_specs)
     openai_needed = (
         openai_provider_requested
         or args.use_vector_store_search

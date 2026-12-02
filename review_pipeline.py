@@ -276,7 +276,8 @@ def run_triage(triager: Reviewer, ctx: ReviewContext) -> dict[str, object] | Non
     to the main reviewer pass.
     """
     try:
-        result = triager.run(ctx)
+        result = review_with_turn_retries(
+            triager, ctx, 1, lambda reviewer, ctx: reviewer.run(ctx))
     except BadModelOutput as exc:
         logger.warning(
             "triage stage output did not match the requested schema (%s); "

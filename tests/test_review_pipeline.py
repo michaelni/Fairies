@@ -1008,6 +1008,12 @@ class RunTriageTests(unittest.TestCase):
     def test_failure_returns_none(self) -> None:
         self.assertIsNone(review_pipeline.run_triage(self._Triager(fail=True), _ctx()))
 
+    def test_a_triager_out_of_allowance_runs_on_its_next_account(self) -> None:
+        triager = _HeldReviewer("codex:luna", 2000.0)
+        triager.alternates = (self._Triager(),)
+        with self.assertLogs("llm_review_api", level="WARNING"):
+            self.assertEqual("engage", review_pipeline.run_triage(triager, _ctx())["route"])
+
 
 class WrapperWorksetNoteTests(unittest.TestCase):
     """The wrapper records stage progress and outputs in the caller's file."""

@@ -379,8 +379,10 @@ it finds there (`CLAUDE.md`, `AGENTS.md`) to xAI.
 To bill the xAI API instead of the subscription, put an API key in a file
 `api_key` in `--grok-home DIR`: it is used in place of `auth.json`.
 
-`--grok-home` takes several directories joined by `:` (`;` on Windows), one
-login each: a review runs on the first whose usage allowance is not used up.
+Several accounts are written as one model spec, `A|B`, e.g.
+`grok:M|grok:M:grok-home=DIR2:allowance-limit=0.9`: a review runs on the
+first that has not used its `allowance-limit` share (default 1) of its
+usage allowance.
 
 A run with a `grok:` reviewer gives every reviewer at most 150 KB of patch
 and 150 KB of source inline.

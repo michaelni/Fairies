@@ -49,18 +49,18 @@ balance: a ``QuotaExhausted`` that holds the account. Every other run
 without a schema-forced answer is a ``ProviderTurnFailed`` that takes
 the retry and fallback path.
 
-A ``--grok-home`` that lists several directories names one login each:
-the reviewer runs on the first whose usage allowance xAI does not report
-as used up, on the first of all when every one is used up.
+A finished pass on a login reports what xAI says is left of its usage
+allowance.
 
 ``--concurrency grok:N`` caps how many passes run at once.
 """
 
 from __future__ import annotations
 
+from datetime import datetime
+import http.client
 import json
 import logging
-import os
 from pathlib import Path
 import subprocess
 import urllib.request
@@ -115,32 +115,35 @@ class _Login(BaseModel):
 
 class _CreditsConfig(BaseModel):
     creditUsagePercent: float = 0.0
+    billingPeriodEnd: datetime | None = None
 
 
 class _Credits(BaseModel):
     config: _CreditsConfig
 
 
-def _allowance_used_up(home: Path) -> bool:
-    """Whether xAI reports the usage allowance of the one login in
-    ``home`` as used up; False when it cannot be asked."""
+def _usage_left(login_file: Path) -> tuple[float | None, float | None]:
+    """The share xAI reports as left of the usage allowance of the one
+    login in ``login_file`` and the epoch second its billing period ends;
+    ``(None, None)`` when it cannot be asked."""
     try:
         (login,) = TypeAdapter(
             dict[str, _Login], config=ConfigDict(hide_input_in_errors=True),
-        ).validate_json((home / CREDENTIAL_NAME).read_bytes()).values()
+        ).validate_json(login_file.read_bytes()).values()
         request = urllib.request.Request(BILLING_URL, headers={
             "Authorization": f"Bearer {login.key}",
             "X-XAI-Token-Auth": "xai-grok-cli",
             "x-userid": login.user_id,
         })
         with urllib.request.urlopen(request, timeout=15) as response:
-            percent = _Credits.model_validate_json(
-                response.read()).config.creditUsagePercent
-    except (OSError, ValueError) as exc:
-        logger.warning("grok usage of %s unknown: %s", home, exc)
-        return False
-    logger.info("grok usage of %s: %s%% of the allowance", home, percent)
-    return percent >= 100
+            credits = _Credits.model_validate_json(response.read()).config
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        logger.warning("grok usage of %s unknown: %s", login_file, exc)
+        return None, None
+    logger.info("grok usage of %s: %s%% of the allowance until %s", login_file,
+                credits.creditUsagePercent, credits.billingPeriodEnd)
+    return (1 - credits.creditUsagePercent / 100,
+            credits.billingPeriodEnd and credits.billingPeriodEnd.timestamp())
 
 
 class GrokTurnFailed(ProviderTurnFailed):
@@ -216,8 +219,7 @@ class GrokReviewer(CliReviewer):
     home_help = (
         f"Wrapper-side directory holding grok's {CREDENTIAL_NAME}, or an xAI "
         f"API key in {API_KEY_NAME}, copied into the grok container. "
-        f"Default: grok's own ~/{default_home}. Of several directories joined "
-        f"by {os.pathsep!r}, the first whose usage allowance is not used up.")
+        f"Default: grok's own ~/{default_home}.")
     login_hint = (f"run `grok login` and copy its {CREDENTIAL_NAME} to --grok-home, "
                   f"or put an xAI API key in {API_KEY_NAME} there")
     max_prompt_bytes = 300_000
@@ -228,17 +230,16 @@ class GrokReviewer(CliReviewer):
     max_patch_bytes = 150_000
     max_bundle_bytes = 150_000
 
-    def __init__(self, *args: object, home: str | None = None,
-                 **kwargs: object) -> None:
-        if home and os.pathsep in home:
-            homes = home.split(os.pathsep)
-            home = next((login_home for login_home in homes
-                         if not _allowance_used_up(Path(login_home))), homes[0])
-            logger.info("grok runs on %s of %s", home, homes)
-        super().__init__(*args, home=home, **kwargs)
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)
         api_key = self.credential_local.with_name(API_KEY_NAME)
         if api_key.is_file():
             self.credential_local = api_key
+
+    def _allowance_left(self, container: CliContainer
+                        ) -> tuple[float | None, float | None]:
+        return ((None, None) if self.credential_local.name == API_KEY_NAME
+                else _usage_left(self.credential_local))
 
     def _stage(self, scratch: str, prompt: str, *, use_shell: bool,
                machine_labels: tuple[str, ...]) -> Staged:

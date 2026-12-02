@@ -30,6 +30,7 @@
 GrokReviewer: command construction, result parsing, run() behavior."""
 
 import argparse
+import http.client
 import json
 import os
 import subprocess
@@ -38,12 +39,14 @@ import tomllib
 import unittest
 import urllib.error
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import account_log
 import cli_reviewer
 import grok_reviewer
 import podman_host
@@ -213,13 +216,29 @@ class GrokReviewerRunTests(unittest.TestCase):
                             home=grok_home or _grok_home(), **kw)
 
     def _run(self, *, stdout=_REAL_STREAM, stderr="", returncode=0,
-             ctx=None, reviewer=None, refreshed_credential=None, recorded=None):
+             ctx=None, reviewer=None, refreshed_credential=None, recorded=None,
+             credits=urllib.error.URLError("unreachable")):
+        """``credits``: xAI's answer to the usage request (an exception:
+        the request fails)."""
         reviewer = reviewer or self._reviewer()
         proc = subprocess.CompletedProcess([], returncode, stdout=stdout, stderr=stderr)
         self.container = _GrokContainer(
             proc, None, refreshed_auth=refreshed_credential, recorded=recorded)
+
+        def urlopen(request, timeout):
+            self.assertEqual(grok_reviewer.BILLING_URL, request.full_url)
+            self.assertEqual("7", request.get_header("X-userid"))
+            self.assertEqual("Bearer key", request.get_header("Authorization"))
+            if isinstance(credits, Exception):
+                raise credits
+            response = mock.MagicMock()
+            response.__enter__.return_value.read.return_value = credits.encode()
+            return response
+
         with mock.patch.object(cli_reviewer, "CliContainer",
                                return_value=self.container), \
+                mock.patch.object(grok_reviewer.urllib.request, "urlopen",
+                                  side_effect=urlopen) as self.urlopen, \
                 mock.patch.object(cli_reviewer, "CliShellRelay") as relay:
             relay.return_value.start.return_value = relay.return_value
             relay.return_value.opened_sessions.return_value = self._relay_sessions
@@ -431,6 +450,50 @@ class GrokReviewerRunTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             GrokReviewer("m", name="grok:m", role=ROLE, effort="max")
 
+    def test_a_pass_logs_what_xai_reports_as_left(self) -> None:
+        for credits, left in ((_UNUSED_CREDITS, 1.0), (_USED_UP_CREDITS, 0.0),
+                              (_MOSTLY_USED_CREDITS, 0.08)):
+            reviewer = self._reviewer(grok_home=_grok_home(_LOGIN))
+            with self.subTest(left=left), self.assertLogs(grok_reviewer.logger, "INFO"):
+                self._run(reviewer=reviewer, credits=credits)
+            use, = account_log.read(reviewer.quota_key)
+            self.assertAlmostEqual(left, use.remaining_allowance)
+            self.assertEqual(
+                datetime.fromisoformat("2026-12-01T01:52:18.662+00:00").timestamp(),
+                use.allowance_resets_at)
+
+    def test_use_over_the_allowance_limit_holds_the_login(self) -> None:
+        reviewer = self._reviewer(grok_home=_grok_home(_LOGIN))
+        reviewer.allowance_limit = 0.9
+        with self.assertLogs(grok_reviewer.logger, "INFO"):
+            self._run(reviewer=reviewer, credits=_MOSTLY_USED_CREDITS)
+        with self.assertRaisesRegex(QuotaExhausted, "8% of its allowance left"):
+            self._run(reviewer=reviewer)
+        self.assertEqual([], self.container.run_cmds)
+
+    def test_usage_that_cannot_be_asked_leaves_the_login_usable(self) -> None:
+        for credits in (urllib.error.URLError("unreachable"),
+                        http.client.IncompleteRead(b""), "no json"):
+            reviewer = self._reviewer(grok_home=_grok_home(_LOGIN))
+            with self.subTest(credits=credits), \
+                    self.assertLogs(grok_reviewer.logger, "WARNING"):
+                self._run(reviewer=reviewer, credits=credits)
+            use, = account_log.read(reviewer.quota_key)
+            self.assertIsNone(use.remaining_allowance)
+
+    def test_a_login_that_cannot_be_read_stays_out_of_the_log(self) -> None:
+        with self.assertLogs(grok_reviewer.logger, "WARNING") as logs:
+            self._run(reviewer=self._reviewer(
+                grok_home=_grok_home('{"scope": {"key": "dummy token"}}')))
+        self.assertNotIn("dummy token", "\n".join(logs.output))
+        self.urlopen.assert_not_called()
+
+    def test_an_api_key_is_not_asked_about(self) -> None:
+        home = _grok_home(_LOGIN)
+        Path(home, API_KEY_NAME).write_text("xai-dummy", encoding="utf-8")
+        self._run(reviewer=self._reviewer(grok_home=home))
+        self.urlopen.assert_not_called()
+
 
 # the replies of cli-chat-proxy.grok.com/v1/billing?format=credits to a
 # login that had used its weekly allowance up and to one that had used
@@ -452,58 +515,9 @@ _UNUSED_CREDITS = (
     '"billingPeriodStart": "2026-11-24T01:52:18.662+00:00", '
     '"billingPeriodEnd": "2026-12-01T01:52:18.662+00:00"}}'
 )
-
-
-class SeveralHomesTests(unittest.TestCase):
-    def _chosen(self, *credits) -> int:
-        """The index of the home a reviewer runs on, of one home per
-        reply in ``credits`` (an exception: the request fails)."""
-        homes = [_grok_home(json.dumps(
-                     {"scope": {"key": f"key{index}", "user_id": str(index)}}))
-                 for index in range(len(credits))]
-
-        def urlopen(request, timeout):
-            self.assertEqual(grok_reviewer.BILLING_URL, request.full_url)
-            index = int(request.get_header("X-userid"))
-            self.assertEqual(f"Bearer key{index}", request.get_header("Authorization"))
-            if isinstance(credits[index], Exception):
-                raise credits[index]
-            response = mock.MagicMock()
-            response.__enter__.return_value.read.return_value = credits[index].encode()
-            return response
-
-        with mock.patch.object(grok_reviewer.urllib.request, "urlopen",
-                               side_effect=urlopen), \
-                self.assertLogs(grok_reviewer.logger):
-            reviewer = GrokReviewer(
-                "grok-4.7", name="grok:grok-4.7", role=ROLE, host=GROK_HOST,
-                home=os.pathsep.join(homes))
-        return homes.index(str(reviewer.credential_local.parent))
-
-    def test_the_first_home_with_allowance_left_is_chosen(self) -> None:
-        for credits, chosen in (
-            ((_UNUSED_CREDITS, _UNUSED_CREDITS), 0),
-            ((_USED_UP_CREDITS, _UNUSED_CREDITS), 1),
-            ((_USED_UP_CREDITS, _USED_UP_CREDITS, _UNUSED_CREDITS), 2),
-            ((_USED_UP_CREDITS, _USED_UP_CREDITS), 0),
-            ((_USED_UP_CREDITS, urllib.error.URLError("unreachable")), 1),
-            ((_USED_UP_CREDITS, "no json"), 1),
-        ):
-            with self.subTest(credits=credits):
-                self.assertEqual(chosen, self._chosen(*credits))
-
-    def test_a_login_that_cannot_be_read_stays_out_of_the_log(self) -> None:
-        homes = [_grok_home('{"scope": {"key": "dummy token"}}'), _grok_home()]
-        with self.assertLogs(grok_reviewer.logger) as logs:
-            GrokReviewer("grok-4.7", name="grok:grok-4.7", role=ROLE,
-                         host=GROK_HOST, home=os.pathsep.join(homes))
-        self.assertNotIn("dummy token", "\n".join(logs.output))
-
-    def test_one_home_is_not_asked_about(self) -> None:
-        with mock.patch.object(grok_reviewer.urllib.request, "urlopen") as urlopen:
-            GrokReviewer("grok-4.7", name="grok:grok-4.7", role=ROLE,
-                         host=GROK_HOST, home=_grok_home())
-        urlopen.assert_not_called()
+_MOSTLY_USED_CREDITS = _USED_UP_CREDITS.replace(
+    '"creditUsagePercent": 100.0', '"creditUsagePercent": 92.0')
+_LOGIN = '{"scope": {"key": "key", "user_id": "7"}}'
 
 
 class FactoryTests(unittest.TestCase):

@@ -953,12 +953,11 @@ class TurnRetryFallbackTests(unittest.TestCase):
         primary = _FlaggedReviewer("codex:sol", self.DRAFT, fail_times=0)
         primary.quota_key = "codex/home"
         primary.alternates = (_HeldReviewer("codex:sol+second", time.time() + 7200),)
-        reset = time.time() + 3600
-        quota_exhausted("codex/home", "plan usage limit reached", reset)
+        quota_exhausted("codex/home", "plan usage limit reached")
         with self.assertRaises(QuotaExhausted) as caught, \
                 self.assertLogs("llm_review_api", level="WARNING"):
             review_with_turn_retries(primary, _ctx(), attempts=4)
-        self.assertAlmostEqual(reset, caught.exception.due_at, delta=2)
+        self.assertAlmostEqual(time.time() + 900, caught.exception.due_at, delta=2)
         self.assertRegex(str(caught.exception),
                          "^codex:sol\\+second: quota exhausted; BACKOFF, no provider "
                          "call: codex:sol is held .*plan usage limit reached$")

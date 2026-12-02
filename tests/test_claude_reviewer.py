@@ -33,6 +33,7 @@ import argparse
 import json
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -250,7 +251,7 @@ class ClaudeReviewerRunTests(unittest.TestCase):
         with self.assertRaisesRegex(QuotaExhausted, "rate limit rejected") as caught:
             self._run(reviewer=reviewer, stdout=_REJECTED_RATE_LIMIT + _EXECUTION_ERROR,
                       returncode=1)
-        self.assertAlmostEqual(4102444800, caught.exception.due_at, delta=1)
+        self.assertAlmostEqual(time.time() + 15 * 60, caught.exception.due_at, delta=5)
         self.assertEqual([], self._poisoned_after(
             QuotaExhausted, reviewer=reviewer, stdout="", returncode=1))
         self.assertIsNone(self.container.cmd)

@@ -45,7 +45,7 @@ aside and a human restores it. agy shows the same prompt with a valid
 token while Google is unreachable, so a network outage takes that path
 too. A run that ends without a final object otherwise is checked
 against ``agy -p /usage``: an exhausted quota is a ``QuotaExhausted``
-holding the account's model group until the bucket resets, anything
+holding the account's model group, anything
 else a ``ProviderTurnFailed`` that takes the retry and fallback path.
 
 ``--concurrency agy:N`` caps how many passes run at once.

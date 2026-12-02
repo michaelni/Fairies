@@ -72,9 +72,17 @@ class UsableAtTests(unittest.TestCase):
             with self.subTest(log=log, limit=limit):
                 self.assertEqual(0, usable_at(log, limit))
 
-    def test_an_account_over_its_limit_is_held_until_its_reset(self) -> None:
-        self.assertEqual(NOW + 5 * HOUR, usable_at((_use(0.1, resets_in=5 * HOUR),), 0.9))
-        self.assertEqual(NOW + 5 * HOUR, usable_at((_use(0.0, resets_in=5 * HOUR),), 1.0))
+    def test_an_account_over_its_limit_is_tried_again_before_its_reset(self) -> None:
+        for uses, hold in ((1, 15 * MINUTE), (2, 30 * MINUTE), (5, 4 * HOUR),
+                           (6, 5 * HOUR), (40, 5 * HOUR)):
+            for remaining, limit in ((0.1, 0.9), (0.0, 1.0)):
+                with self.subTest(uses=uses, limit=limit):
+                    self.assertEqual(NOW + hold, usable_at(
+                        (_use(remaining, resets_in=5 * HOUR),) * uses, limit))
+
+    def test_a_reset_within_15_minutes_is_not_tried_before_them(self) -> None:
+        self.assertEqual(NOW + 15 * MINUTE,
+                         usable_at((_use(0.0), _use(0.0, resets_in=MINUTE)), 1.0))
 
     def test_without_a_reset_the_hold_doubles_per_use_over_the_limit(self) -> None:
         for uses, hold in ((1, 15 * MINUTE), (2, 30 * MINUTE), (5, 4 * HOUR),

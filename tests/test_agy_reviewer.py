@@ -30,10 +30,10 @@
 AgyReviewer: command construction, stream-json parsing, run() behavior."""
 
 import argparse
-from datetime import datetime
 import json
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -315,8 +315,7 @@ class AgyReviewerRunTests(unittest.TestCase):
             self._run(reviewer=reviewer, stdout=_result_event(json.dumps(envelope)),
                       returncode=1,
                       usage=_usage_with("gemini-weekly", 0, "2099-10-05T02:49:45Z"))
-        self.assertAlmostEqual(datetime.fromisoformat("2099-10-05T02:49:45Z").timestamp(),
-                               caught.exception.due_at, delta=1)
+        self.assertAlmostEqual(time.time() + 15 * 60, caught.exception.due_at, delta=5)
         self.assertEqual([], self._poisoned_after(
             QuotaExhausted, reviewer=reviewer, stdout="", returncode=1))
         self.assertEqual([], self.container.run_cmds)

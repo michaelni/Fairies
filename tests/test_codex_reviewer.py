@@ -410,13 +410,13 @@ class CodexReviewerRunTests(unittest.TestCase):
             ["/work/.codex-home/sessions/*/*/*/rollout-*.jsonl"],
             [path for path, _ in self.container.read_file_calls if "*" in path])
 
-    def test_use_over_the_allowance_limit_holds_the_account_for_the_window_at_most(self) -> None:
+    def test_use_over_the_allowance_limit_holds_the_account(self) -> None:
         reviewer = self._reviewer()
         reviewer.allowance_limit = 0.5
         self._run(reviewer=reviewer)
         with self.assertRaisesRegex(QuotaExhausted, "48% of its allowance left") as held:
             self._run(reviewer=reviewer)
-        self.assertAlmostEqual(time.time() + 10080 * 60, held.exception.due_at, delta=5)
+        self.assertAlmostEqual(time.time() + 15 * 60, held.exception.due_at, delta=5)
         self.assertEqual([], self.container.run_cmds)
 
     def test_the_longer_of_two_usage_windows_counts(self) -> None:

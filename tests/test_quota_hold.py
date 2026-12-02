@@ -70,8 +70,11 @@ class QuotaHoldTests(unittest.TestCase):
                          "^BACKOFF, no provider call: .*plan usage limit reached")
         ensure_quota("zai/ZAI_API_KEY")
 
-    def test_the_servers_reset_outlasts_the_base_wait(self) -> None:
-        reset = time.time() + 5 * 3600
+    def test_the_servers_reset_ends_a_longer_wait(self) -> None:
+        reset = time.time() + 20 * MINUTE
+        with mock.patch.object(llm_review_api.time, "time",
+                               return_value=time.time() - 15 * MINUTE - 1):
+            quota_exhausted("zai/ZAI_API_KEY", "[1308]", reset)
         self.assertAlmostEqual(reset, quota_exhausted("zai/ZAI_API_KEY", "[1308]", reset).due_at,
                                delta=2)
         with self.assertRaises(QuotaExhausted) as held:
@@ -102,14 +105,14 @@ class QuotaHoldTests(unittest.TestCase):
         allowance_left("grok/home")
         ensure_quota("grok/home")
 
-    def test_use_over_the_allowance_limit_holds_until_the_reset(self) -> None:
+    def test_use_over_the_allowance_limit_holds_the_account(self) -> None:
         reset = time.time() + 5 * 3600
         allowance_left("codex/home", 0.9, 0.5, reset)
         ensure_quota("codex/home", 0.9)
         allowance_left("codex/home", 0.9, 0.08, reset)
         with self.assertRaisesRegex(QuotaExhausted, "8% of its allowance left") as held:
             ensure_quota("codex/home", 0.9)
-        self.assertAlmostEqual(reset, held.exception.due_at, delta=2)
+        self.assertAlmostEqual(time.time() + 15 * MINUTE, held.exception.due_at, delta=2)
         ensure_quota("codex/home")
 
     def test_an_exhaustion_of_an_account_held_at_its_limit_is_not_counted_again(self) -> None:

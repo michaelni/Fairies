@@ -42,8 +42,7 @@ text stays text.
 A result that names a missing or rejected login is a credential failure:
 the host login is set aside and a human restores it. A run that ends
 without the schema-forced answer after a rejected rate limit is a
-``QuotaExhausted`` that holds the account until the reset time the event
-names. Every other run without that answer is a ``ProviderTurnFailed``
+``QuotaExhausted`` that holds the account. Every other run without that answer is a ``ProviderTurnFailed``
 that takes the retry and fallback path.
 
 ``--concurrency claude:N`` caps how many passes run at once.

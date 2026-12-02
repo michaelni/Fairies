@@ -1433,6 +1433,7 @@ class UILoop:
         self._keys: SimpleQueue = SimpleQueue()
         self.focus = "tr"
         self.scroll = {"tl": 0, "bl": 0, "br": 0}
+        self._log_revision = 0
         self.list_top = 0
         self.drag: str | None = None
         self.follow_cursor = True
@@ -2135,9 +2136,13 @@ class UILoop:
         body_h = max(3, h - 1)
         rects = self.layout.rects(w, body_h)
         col_t, col_b, row = self.layout.splits(w, body_h)
+        log_revision = self.ring.revision
         if self.logs_mode not in DIFF_MODES:
+            if self.scroll["bl"]:
+                self.scroll["bl"] += log_revision - self._log_revision
             self.scroll["bl"] = min(self.scroll["bl"],
                                     max(0, len(self.ring) - (rects["bl"].h - 1)))
+        self._log_revision = log_revision
         self._warm_diff_cache()
         # only the _scrolled panes below refill this
         self._painted.clear()
@@ -2147,7 +2152,8 @@ class UILoop:
                                      rects["tl"].h - 1),
                 "tr": self._list_window(rects["tr"].h - 1),
                 "bl": [(self._log_style(tag), text) for tag, text in
-                       self.ring.view(self.scroll["bl"], rects["bl"].h - 1)]
+                       self.ring.view(self.scroll["bl"], rects["bl"].h - 1,
+                                      log_revision)]
                 if self.logs_mode not in DIFF_MODES
                 else self._scrolled("bl", self._logs_diff_lines(),
                                     rects["bl"].h - 1),
@@ -2907,7 +2913,8 @@ class UILoop:
             elif pane == "bl":
                 text = (self.ring.all_text() if full
                         else "\n".join(t for _, t in
-                                       self.ring.view(self.scroll["bl"], inner_h)))
+                                       self.ring.view(self.scroll["bl"], inner_h,
+                                                      self._log_revision)))
             elif pane == "tl":
                 lines = self.stats_lines(
                     EXPORT_FULL_W if full else self._text_width(rects["tl"]))

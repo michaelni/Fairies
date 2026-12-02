@@ -273,12 +273,16 @@ class RingBuffer:
             self._lines.clear()
             self.revision += 1
 
-    def view(self, offset_from_end: int, count: int) -> list[tuple[object, str]]:
+    def view(self, offset_from_end: int, count: int,
+             revision: int | None = None) -> list[tuple[object, str]]:
         """``count`` (tag, line) pairs ending ``offset_from_end`` lines
-        above the newest; offsets beyond the start return what exists.
+        above the newest, or above the one that was newest at
+        ``revision``; offsets beyond the start return what exists.
         Walks from the newest end so the follow-tail case (offset 0) is
         O(count), not O(buffer) -- this runs on every repaint."""
         with self._lock:
+            if revision is not None:
+                offset_from_end += self.revision - revision
             n = len(self._lines)
             end = max(0, n - max(0, offset_from_end))
             start = max(0, end - count)

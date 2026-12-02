@@ -3330,6 +3330,20 @@ class PaintSmokeTests(DbCase):
         self.assertLessEqual(ui.scroll["bl"], 5)
         self.assertIn("line0", out)
 
+    def test_new_log_lines_move_the_view_only_at_the_newest_line(self) -> None:
+        ui = make_ui(self.model)
+        for i in range(200):
+            ui.ring.append(f"line{i}")
+        ui.paint()
+        for scrolled_up, lines_above_newest in ((0, 0), (20, 27)):
+            with self.subTest(scrolled_up=scrolled_up):
+                ui.scroll["bl"] = scrolled_up
+                ui.paint()
+                for i in range(7):
+                    ui.ring.append(f"new{i}")
+                ui.paint()
+                self.assertEqual(lines_above_newest, ui.scroll["bl"])
+
     def test_label_explanations_wrap_instead_of_clipping(self) -> None:
         reason = ("the reproduction requires a sample clip that the reporter "
                   "has not attached and cannot be synthesized locally")

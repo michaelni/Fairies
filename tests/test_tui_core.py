@@ -111,6 +111,7 @@ class RingBufferTests(unittest.TestCase):
         self.assertEqual(rb.view(0, 2), [(6, "l6"), (7, "l7")])
         self.assertEqual(rb.view(2, 2), [(4, "l4"), (5, "l5")])
         self.assertEqual(rb.view(100, 3), [])
+        self.assertEqual(rb.view(0, 2, revision=6), [(4, "l4"), (5, "l5")])
         self.assertEqual(rb.all_text(), "l3\nl4\nl5\nl6\nl7")
 
     def test_clear_empties_and_counts_as_a_change(self) -> None:

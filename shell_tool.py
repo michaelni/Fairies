@@ -48,7 +48,8 @@ from typing import Callable, Sequence
 
 from common import (EXIT_REVIEW_CANCELLED, EXIT_REVIEW_HALTED,
                     EXIT_REVIEW_STOPPED_BY_HALT_FILE, JsonObject, printable)
-from podman_host import ContainerShellSession, pause_all_containers
+from podman_host import (ContainerShellSession, HostUnresponsive,
+                         pause_all_containers)
 from shell_bridge_client import (  # noqa: F401
     SHELL_TOOL_DESCRIPTION,
     SHELL_TOOL_NAME,
@@ -57,6 +58,7 @@ from shell_bridge_client import (  # noqa: F401
 
 __all__ = [
     "DEFAULT_SHELL_TIMEOUT_S",
+    "MachineUnavailable",
     "abort_if_cancelled",
     "build_shell_tool_schema",
     "cancelled",
@@ -173,6 +175,10 @@ def exec_shell_call(
     }
 
 
+class MachineUnavailable(HostUnresponsive):
+    """The machine does not answer, another one still does."""
+
+
 def exec_machine_call(
     shells: dict[str, ContainerShellSession],
     machine_labels: Sequence[str],
@@ -191,7 +197,8 @@ def exec_machine_call(
     transcript rides its first result as ``setup_transcript`` (the default
     machine's transcript reaches the model via the prompt instead).
     ``machine`` is model-supplied: an unknown label yields an in-band
-    ``{"error": ...}`` payload like exec_shell_call's own validation.
+    ``{"error": ...}`` payload like exec_shell_call's own validation,
+    and so does ``open_shell`` raising ``MachineUnavailable``.
     """
     machine = None
     if isinstance(args, dict):
@@ -209,7 +216,11 @@ def exec_machine_call(
     first = machine not in shells
     transcript = ""
     if first:
-        shells[machine], transcript = open_shell(machine)
+        try:
+            shells[machine], transcript = open_shell(machine)
+        except MachineUnavailable as exc:
+            logger.warning("shell call refused: %s", exc)
+            return {"error": str(exc)}
     payload = exec_shell_call(
         shells[machine], args,
         max_timeout_s=max_timeout_s, default_timeout_s=default_timeout_s,

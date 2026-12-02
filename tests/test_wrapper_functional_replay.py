@@ -80,6 +80,7 @@ except ModuleNotFoundError:
 
 import pr_review_wrapper as wrapper
 import openai_reviewer
+import shell_tool
 from llm_review_api import REPRO_REFUSE, QuotaExhausted, Review
 from common import EXIT_REVIEW_HELD, EXIT_REVIEW_STOPPED_BY_HALT_FILE
 from test_podman_host import ContainerStateHarness
@@ -639,6 +640,83 @@ class VetStageTests(unittest.TestCase):
                 self.assertEqual(handles[:stopped_before_vet], seen["stopped_before_vet"])
                 self.assertIs(sessions[vet_id], seen["vetter"])
                 add_remote.assert_called_once_with(handles[vet_id], list(branches), {})
+
+
+class UnavailableMachineTests(unittest.TestCase):
+    def _review(self, down_at_start: set[str], down_at_open: set[str],
+                fake_review_pr: object = None) -> tuple[int, str, mock.Mock]:
+        """Run ``wrapper.main()`` with machines x86_64 and arm64, those
+        named not answering at the start resp. when a container opens."""
+        def image_tag_exists(image: str, *, host: object) -> bool:
+            if host.ssh_dest in down_at_start:
+                raise wrapper.podman_host.HostUnresponsive(f"ssh cannot reach {host.ssh_dest}")
+            return True
+
+        def open_container(spec, *a: object):
+            if spec.label in down_at_open:
+                raise wrapper.podman_host.HostUnresponsive(
+                    f"{spec.host.ssh_dest} did not answer within 60s: podman run")
+            return mock.Mock(), mock.Mock(name=f"session on {spec.label}"), ""
+
+        stdout = io.StringIO()
+        with (
+            mock.patch.object(wrapper, "OpenAI", return_value=mock.Mock()),
+            mock.patch.object(wrapper, "load_api_key", return_value="test-key"),
+            mock.patch.object(wrapper, "find_repo_root", return_value=Path.cwd()),
+            mock.patch.object(wrapper, "get_all_repo_roots", return_value=[Path.cwd()]),
+            mock.patch.object(wrapper.podman_host, "image_tag_exists",
+                              side_effect=image_tag_exists),
+            mock.patch.object(wrapper.podman_repos, "build_repo_specs", return_value=[]),
+            mock.patch.object(wrapper, "open_review_container_shell",
+                              side_effect=open_container) as open_shell,
+            mock.patch.object(wrapper.podman_host, "stop_container"),
+            mock.patch.object(wrapper.podman_host, "reap_orphaned_containers"),
+            mock.patch.object(wrapper, "review_pr", side_effect=fake_review_pr),
+            mock.patch.object(
+                wrapper.sys, "argv",
+                ["pr_review_wrapper.py", "--model", "anthropic:claude-opus-4",
+                 "--podman", "--shell-host", "x86_64=fairy@h1",
+                 "--shell-host", "arm64=fairy@h2", "--no-source-bundle"],
+            ),
+            mock.patch.object(wrapper.sys, "stdin", io.StringIO(json.dumps(_fixture_request()))),
+            mock.patch.object(wrapper.sys, "stdout", stdout),
+        ):
+            return wrapper.main(), stdout.getvalue(), open_shell
+
+    def test_the_review_runs_on_the_machines_that_answer(self) -> None:
+        for down_at_start, down_at_open in (({"fairy@h1"}, set()), (set(), {"x86_64"})):
+            with self.subTest(down_at_start=down_at_start, down_at_open=down_at_open):
+                seen: dict[str, object] = {}
+
+                def fake_review_pr(ctx, reviewers, combiner, **kw):
+                    seen["machines"] = [(m.label, m.available) for m in ctx.machines]
+                    for _ in range(2):
+                        seen["x86_64"] = shell_tool.exec_machine_call(
+                            {}, ["arm64", "x86_64"], ctx.open_shell,
+                            {"command": "true", "machine": "x86_64"}, max_timeout_s=1)
+                    seen["arm64"] = ctx.open_shell("arm64")[0]
+                    return Review("approve", "", model="anthropic:claude-opus-4")
+
+                exit_code, _out, open_shell = self._review(
+                    down_at_start, down_at_open, fake_review_pr)
+                self.assertEqual(0, exit_code)
+                self.assertEqual([("arm64", True), ("x86_64", False)], seen["machines"])
+                self.assertEqual(
+                    {"error": "machine x86_64 is unavailable; available: arm64"},
+                    seen["x86_64"])
+                self.assertIn("session on arm64", repr(seen["arm64"]))
+                self.assertEqual(
+                    ["x86_64"] * bool(down_at_open) + ["arm64", "arm64"],
+                    [c.args[0].label for c in open_shell.call_args_list])
+
+    def test_no_machine_answering_holds_the_review(self) -> None:
+        for down_at_start, down_at_open, hosts in (
+                ({"fairy@h1", "fairy@h2"}, set(), "fairy@h1, fairy@h2"),
+                ({"fairy@h1"}, {"arm64"}, "fairy@h2, fairy@h1")):
+            with self.subTest(down_at_start=down_at_start, down_at_open=down_at_open):
+                exit_code, out, _open_shell = self._review(down_at_start, down_at_open)
+                self.assertEqual(EXIT_REVIEW_HELD, exit_code)
+                self.assertEqual(f"no machine answers: {hosts}", json.loads(out)["error"])
 
 
 class PodmanCleanupOnEarlyFailureTests(ContainerStateHarness, unittest.TestCase):

@@ -830,6 +830,7 @@ class ShellHostSpec:
     memory: str = CONTAINER_MEMORY
     gpu: str | None = None  # podman --device value, e.g. nvidia.com/gpu=0
     devices: tuple[str, ...] = ()
+    available: bool = True
 
     @property
     def podman_device_args(self) -> tuple[str, ...]:

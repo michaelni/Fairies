@@ -97,6 +97,12 @@ class RepoCookbookTests(unittest.TestCase):
             "SSD-backed disk space at your disposal.", text)
         self.assertNotIn("``machine`` parameter", text)
 
+    def test_an_unavailable_machine_is_listed_as_such_and_not_recommended(self) -> None:
+        text = _prompt(["ffmpeg"], [_machine(), _machine("arm64", available=False)])
+        self.assertIn("\n- arm64: unavailable\n", text)
+        self.assertIn("Choose x86_64 ", text)
+        self.assertNotIn("Choose arm64 ", text)
+
     def test_two_machines_render_bullets(self) -> None:
         text = _prompt(["ffmpeg"], [
             _machine(),

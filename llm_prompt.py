@@ -182,8 +182,8 @@ def _machines_text(machines: Sequence[ShellHostSpec]) -> str:
         return (f"You have {_machine_line(machines[0])} and tens of GB of "
                 "SSD-backed disk space at your disposal.")
     # The --shell-host label is the only thing that says what a machine is.
-    arm = next((m.label for m in machines if "arm" in m.label.lower()), "")
-    x86 = next((m.label for m in machines if "x86" in m.label.lower()), "")
+    arm = next((m.label for m in machines if m.available and "arm" in m.label.lower()), "")
+    x86 = next((m.label for m in machines if m.available and "x86" in m.label.lower()), "")
     return (
         f"The shell tool runs on the machine named by its ``machine`` "
         f"parameter (default {machines[0].label}). Each machine is a "
@@ -197,7 +197,8 @@ def _machines_text(machines: Sequence[ShellHostSpec]) -> str:
             " or a GPU, Vulkan, CUDA, Nvidia!"
         )
         + "\n"
-        + "\n".join(f"- {m.label}: {_machine_line(m)}" for m in machines)
+        + "\n".join(f"- {m.label}: {_machine_line(m) if m.available else 'unavailable'}"
+                    for m in machines)
     )
 
 

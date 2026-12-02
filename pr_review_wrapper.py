@@ -1545,7 +1545,6 @@ def main() -> int:
     session_transcript = ""
     podman_repo_specs: list[podman_repos.RepoSpec] = []
     machines: list[podman_host.ShellHostSpec] = args.machines if args.podman else []
-    spec_by_label = {m.label: m for m in machines}
     ensemble_shells: list[tuple[podman_host.ContainerHandle, podman_host.ContainerShellSession]] = []
     shared_shells: dict[str, tuple[podman_host.ContainerShellSession, str]] = {}
     shared_shells_lock = threading.Lock()
@@ -1557,21 +1556,42 @@ def main() -> int:
     persist_base_shas: dict[str, list[str]] = {}
     inherited_branches: list[JsonObject] = []
 
+    def mark_unavailable(label: str, cause: podman_host.HostUnresponsive) -> None:
+        index = [m.label for m in machines].index(label)
+        machines[index] = replace(machines[index], available=False)
+        logger.warning("machine %s is unavailable to this review: %s", label, cause)
+
+    def unavailable(label: str) -> podman_host.HostUnresponsive:
+        """What opening a shell on the unavailable machine ``label`` raises."""
+        available = [m.label for m in machines if m.available]
+        if available:
+            return shell_tool.MachineUnavailable(
+                f"machine {label} is unavailable; available: {', '.join(available)}")
+        return podman_host.HostUnresponsive(
+            "no machine answers: " + ", ".join(m.host.ssh_dest for m in machines))
+
     def open_machine_shell(
         label: str,
     ) -> tuple[podman_host.ContainerShellSession, str]:
-        handle, session, transcript = open_review_container_shell(
-            spec_by_label[label], podman_repo_specs, args, session_commands,
-        )
-        ensemble_shells.append((handle, session))
-        session_handles[id(session)] = handle
-        if args.persist_branches:
-            session_seeds[id(session)] = branch_persist.setup_container_remotes(
-                handle, podman_repo_specs, [s.name for s in persist_repos])
-        if inherited_branches:
-            branch_persist.add_to_container_remote(
-                handle, inherited_branches,
-                {s.name: s.container_path for s in persist_repos})
+        spec = next(m for m in machines if m.label == label)
+        if not spec.available:
+            raise unavailable(label)
+        try:
+            handle, session, transcript = open_review_container_shell(
+                spec, podman_repo_specs, args, session_commands,
+            )
+            ensemble_shells.append((handle, session))
+            session_handles[id(session)] = handle
+            if args.persist_branches:
+                session_seeds[id(session)] = branch_persist.setup_container_remotes(
+                    handle, podman_repo_specs, [s.name for s in persist_repos])
+            if inherited_branches:
+                branch_persist.add_to_container_remote(
+                    handle, inherited_branches,
+                    {s.name: s.container_path for s in persist_repos})
+        except podman_host.HostUnresponsive as exc:
+            mark_unavailable(label, exc)
+            raise unavailable(label) from exc
         return session, transcript
 
     def close_machine_shells(
@@ -1668,24 +1688,27 @@ def main() -> int:
                     "via --repo-root / --extra-repo-root"
                 )
             for m in machines:
-                if not podman_host.image_tag_exists(args.podman_image, host=m.host):
-                    raise RuntimeError(
-                        f"podman image {args.podman_image!r} not found on "
-                        f"{m.host.ssh_dest} (machine {m.label}); build with: "
-                        f"python3 {(Path(__file__).resolve().parent / 'containers' / 'provision_remote.py')} "
-                        f"--ssh {m.host.ssh_dest}"
+                try:
+                    if not podman_host.image_tag_exists(args.podman_image, host=m.host):
+                        raise RuntimeError(
+                            f"podman image {args.podman_image!r} not found on "
+                            f"{m.host.ssh_dest} (machine {m.label}); build with: "
+                            f"python3 {(Path(__file__).resolve().parent / 'containers' / 'provision_remote.py')} "
+                            f"--ssh {m.host.ssh_dest}"
+                        )
+                    logger.info(
+                        "container: ensure network=%s image=%s machine=%s host=%s",
+                        args.podman_network or "(default)",
+                        args.podman_image,
+                        m.label,
+                        m.host.ssh_dest,
                     )
-                logger.info(
-                    "container: ensure network=%s image=%s machine=%s host=%s",
-                    args.podman_network or "(default)",
-                    args.podman_image,
-                    m.label,
-                    m.host.ssh_dest,
-                )
-                if args.podman_network:
-                    podman_host.ensure_isolated_network(
-                        args.podman_network, host=m.host,
-                    )
+                    if args.podman_network:
+                        podman_host.ensure_isolated_network(
+                            args.podman_network, host=m.host,
+                        )
+                except podman_host.HostUnresponsive as exc:
+                    mark_unavailable(m.label, exc)
             podman_repo_specs = podman_repos.build_repo_specs(
                 repo_roots, mirror_root=args.podman_mirror_root,
             )
@@ -1724,7 +1747,13 @@ def main() -> int:
             session_commands = [
                 substitute_session_command(c, request) for c in args.session_command
             ]
-            transcript_session, session_transcript = open_stage_shell(machines[0].label)
+            while True:
+                machines.sort(key=lambda m: not m.available)
+                try:
+                    transcript_session, session_transcript = open_stage_shell(machines[0].label)
+                    break
+                except shell_tool.MachineUnavailable:
+                    pass
             if not args.shared_containers:
                 close_machine_shells([transcript_session])
 

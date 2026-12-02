@@ -164,6 +164,18 @@ class CliContainer:
             container_path, timeout_s=timeout_s, max_output_bytes=max_bytes)
         return cp.stdout.decode("utf-8", "replace") if cp.returncode == 0 else None
 
+    def last_line(self, containing: str, path_glob: str, *, max_bytes: int,
+                  timeout_s: float = 60.0) -> str:
+        """The first ``max_bytes`` of the last line containing
+        ``containing`` in the container's files matching the shell
+        pattern ``path_glob``, "" without such a line; read under the
+        cap of ``read_file``."""
+        return run_on_remote_host(
+            self.host, "podman", "exec", self._cid(), "sh", "-c",
+            f'grep -hF -- "$0" {path_glob} | tail -n 1 | head -c {max_bytes}',
+            containing, timeout_s=timeout_s, max_output_bytes=max_bytes,
+        ).stdout.decode("utf-8", "replace")
+
     def run(
         self,
         argv: Sequence[str],

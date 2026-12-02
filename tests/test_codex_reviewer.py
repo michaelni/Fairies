@@ -218,6 +218,21 @@ _USAGE_LIMIT_EVENT = (
 )
 
 
+_CODEX_0_157_SESSION_TOKEN_COUNT = (
+    '{"timestamp":"2026-10-22T00:00:00.000Z","ordinal":15,"type":"event_msg","payload":'
+    '{"type":"token_count","info":{"total_token_usage":{"input_tokens":20467,'
+    '"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":662,'
+    '"reasoning_output_tokens":399,"total_tokens":21129},"last_token_usage":'
+    '{"input_tokens":20467,"cached_input_tokens":0,"cache_write_input_tokens":0,'
+    '"output_tokens":662,"reasoning_output_tokens":399,"total_tokens":21129},'
+    '"model_context_window":258400},"rate_limits":{"limit_id":"codex","limit_name":null,'
+    '"primary":{"used_percent":52.0,"window_minutes":10080,"resets_at":4102444800},'
+    '"secondary":null,"credits":{"has_credits":true,"unlimited":false,"balance":"0"},'
+    '"individual_limit":null,"spend_control_reached":null,"plan_type":"pro",'
+    '"rate_limit_reached_type":null}}}\n'
+)
+
+
 class CodexReviewerRunTests(unittest.TestCase):
     def setUp(self) -> None:
         isolate(self)
@@ -231,12 +246,13 @@ class CodexReviewerRunTests(unittest.TestCase):
     def _run(self, *, jsonl="", stderr="", returncode=0,
              last_message='{"classification": "approve", "message": "ok"}',
              ctx=None, on_run=None, reviewer=None, refreshed_auth=None,
-             channel_lost=False):
+             channel_lost=False, token_count=_CODEX_0_157_SESSION_TOKEN_COUNT):
         reviewer = reviewer or self._reviewer()
         proc = subprocess.CompletedProcess(
             [], returncode, stdout=jsonl, stderr=stderr)
         self.container = FakeCliContainer(
-            proc, last_message, on_run=on_run, refreshed_auth=refreshed_auth)
+            proc, last_message, on_run=on_run, refreshed_auth=refreshed_auth,
+            last_line=token_count)
         with mock.patch.object(cli_reviewer, "CliContainer",
                                return_value=self.container), \
                 mock.patch.object(cli_reviewer, "CliShellRelay") as relay:
@@ -381,6 +397,53 @@ class CodexReviewerRunTests(unittest.TestCase):
         with mock.patch.object(llm_review_api.time, "time", return_value=4102444800 + 1):
             self._run(reviewer=reviewer)
             self._run(reviewer=reviewer)
+
+    def test_a_pass_logs_what_is_left_of_the_longest_usage_window(self) -> None:
+        reviewer = self._reviewer()
+        reset = int(time.time()) + 3600
+        self._run(reviewer=reviewer, token_count=_CODEX_0_157_SESSION_TOKEN_COUNT.replace(
+            "4102444800", str(reset)))
+        use, = account_log.read(reviewer.quota_key)
+        self.assertAlmostEqual(0.48, use.remaining_allowance)
+        self.assertEqual(reset, use.allowance_resets_at)
+        self.assertEqual(
+            ["/work/.codex-home/sessions/*/*/*/rollout-*.jsonl"],
+            [path for path, _ in self.container.read_file_calls if "*" in path])
+
+    def test_use_over_the_allowance_limit_holds_the_account_for_the_window_at_most(self) -> None:
+        reviewer = self._reviewer()
+        reviewer.allowance_limit = 0.5
+        self._run(reviewer=reviewer)
+        with self.assertRaisesRegex(QuotaExhausted, "48% of its allowance left") as held:
+            self._run(reviewer=reviewer)
+        self.assertAlmostEqual(time.time() + 10080 * 60, held.exception.due_at, delta=5)
+        self.assertEqual([], self.container.run_cmds)
+
+    def test_the_longer_of_two_usage_windows_counts(self) -> None:
+        reviewer = self._reviewer()
+        self._run(reviewer=reviewer, token_count=_CODEX_0_157_SESSION_TOKEN_COUNT.replace(
+            '"secondary":null',
+            '"secondary":{"used_percent":97.5,"window_minutes":300,"resets_at":4102400000}'))
+        self.assertAlmostEqual(
+            0.48, account_log.read(reviewer.quota_key)[0].remaining_allowance)
+
+    def test_a_session_file_that_cannot_be_read_keeps_the_review(self) -> None:
+        reviewer = self._reviewer()
+        with mock.patch.object(FakeCliContainer, "last_line",
+                               side_effect=podman_host.HostUnresponsive("no answer")), \
+                self.assertLogs(codex_reviewer.logger, "WARNING"):
+            self.assertEqual("approve", self._run(reviewer=reviewer)["classification"])
+        self.assertIsNone(account_log.read(reviewer.quota_key)[0].remaining_allowance)
+
+    def test_a_session_without_a_usage_window_leaves_the_account_usable(self) -> None:
+        reviewer = self._reviewer()
+        for token_count in ("", "no json\n",
+                            _CODEX_0_157_SESSION_TOKEN_COUNT.replace('"window_minutes":10080,', "")):
+            with self.subTest(token_count=token_count), \
+                    self.assertLogs(codex_reviewer.logger, "WARNING"):
+                self._run(reviewer=reviewer, token_count=token_count)
+            use, = account_log.read(reviewer.quota_key)
+            self.assertIsNone(use.remaining_allowance)
 
     def test_missing_final_message_is_error(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "no final message"):

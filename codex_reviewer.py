@@ -34,7 +34,8 @@ codex binary in a container on the ``--codex-host``.
 
 A usage-limit message raises ``QuotaExhausted``, holding the account
 until the time the message names; run_parallel drops the pass, keeping
-surviving drafts.
+surviving drafts. A finished pass reports what the session file says is
+left of the login's longest usage window.
 
 ``--concurrency codex:N`` caps how many passes run at once.
 """
@@ -50,6 +51,8 @@ import re
 import subprocess
 import time
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from cli_container import CliContainer
 from cli_reviewer import (MCP_TOOL_TIMEOUT_S, CliReviewer, Staged,
                           parse_event_line)
@@ -57,6 +60,7 @@ from codex_catalog import harden_codex_catalog, resolve_codex_home
 from common import JsonObject
 from llm_review_api import (BadModelOutput, ProviderContentFlagged,
                             ProviderTurnFailed, quota_exhausted)
+from podman_host import ContainerInfraError
 
 __all__ = [
     "CODEX_EFFORTS",
@@ -221,6 +225,42 @@ def _try_again_at(error_text: str) -> float:
         return 0
 
 
+class _UsageWindow(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    used_percent: float
+    window_minutes: float = Field(gt=0, le=366 * 24 * 60)
+    resets_at: float | None = None
+
+
+class _RateLimits(BaseModel):
+    primary: _UsageWindow | None = None
+    secondary: _UsageWindow | None = None
+
+
+class _TokenCountPayload(BaseModel):
+    rate_limits: _RateLimits
+
+
+class _TokenCount(BaseModel):
+    payload: _TokenCountPayload
+
+
+def _usage_window_left(token_count: str) -> tuple[float | None, float | None]:
+    """The share left of the longest usage window, and the epoch second
+    that window resets, as a ``token_count`` line of a codex session
+    file names them; ``(None, None)`` for a line that names no window."""
+    try:
+        limits = _TokenCount.model_validate_json(token_count).payload.rate_limits
+        window = max(filter(None, (limits.primary, limits.secondary)),
+                     key=lambda window: window.window_minutes)
+    except ValueError as exc:
+        logger.warning("codex usage unknown: %s in %r", exc, token_count)
+        return None, None
+    return (1 - window.used_percent / 100, window.resets_at and min(
+        window.resets_at, time.time() + window.window_minutes * 60))
+
+
 _AUTH_FAILURE_RE = re.compile(
     r"log out and sign in again|codex login|\(401\)|status=401\b"
     r"|\b401 unauthorized\b|\bhttp 401\b", re.IGNORECASE)
@@ -336,6 +376,16 @@ class CodexReviewer(CliReviewer):
     def _run_summary(self, proc: subprocess.CompletedProcess
                      ) -> tuple[JsonObject, str]:
         return summarize_codex_events(proc.stdout)
+
+    def _allowance_left(self, container: CliContainer
+                        ) -> tuple[float | None, float | None]:
+        try:
+            return _usage_window_left(container.last_line(
+                '"used_percent"', f"{CONTAINER_CODEX_HOME}/sessions/*/*/*/rollout-*.jsonl",
+                max_bytes=65536))
+        except ContainerInfraError as exc:
+            logger.warning("codex usage unknown: %s", exc)
+            return None, None
 
     def _final_object(self, container: CliContainer,
                       proc: subprocess.CompletedProcess,

@@ -89,7 +89,8 @@ class FakeCliContainer:
 
     def __init__(self, run_result, last_message, on_run=None,
                  refreshed_auth=None, credential_name="auth.json",
-                 later_run_results=()):
+                 later_run_results=(), last_line=""):
+        self._last_line = last_line
         self._run_result = run_result
         self._later_run_results = list(later_run_results)  # answers to the execs after the first, in order
         self._last_message = last_message
@@ -138,6 +139,10 @@ class FakeCliContainer:
             return self.copied.get(self._credential_name)
         return self._last_message
 
+    def last_line(self, containing, path_glob, **kw):
+        self.read_file_calls.append((path_glob, kw))
+        return self._last_line
+
     def stop(self):
         self.stopped = True
 
@@ -185,6 +190,19 @@ class ExecArgvTests(unittest.TestCase):
             HOST, "podman", "exec", "abc123", "head", "-c", "1024",
             "/work/.codex-run/last_message.json", timeout_s=60.0,
             max_output_bytes=1024)
+
+    def test_last_line_greps_under_the_same_cap_on_both_sides(self) -> None:
+        c = self._container()
+        with mock.patch.object(cli_container, "run_on_remote_host") as run:
+            run.return_value = mock.Mock(returncode=0, stdout=b'{"used_percent": 1}\n')
+            self.assertEqual(
+                '{"used_percent": 1}\n',
+                c.last_line('"used_percent"', "/work/sessions/*/rollout-*.jsonl",
+                            max_bytes=1024))
+        run.assert_called_once_with(
+            HOST, "podman", "exec", "abc123", "sh", "-c",
+            'grep -hF -- "$0" /work/sessions/*/rollout-*.jsonl | tail -n 1 | head -c 1024',
+            '"used_percent"', timeout_s=60.0, max_output_bytes=1024)
 
     def test_exec_before_start_is_error(self) -> None:
         c = CliContainer(image="img", host=HOST)

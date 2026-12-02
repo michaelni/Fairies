@@ -284,6 +284,12 @@ class CliReviewer(Reviewer):
         ``RuntimeError`` (``BadModelOutput`` when the CLI ran but its
         final message is not JSON)."""
 
+    def _allowance_left(self, container: CliContainer
+                        ) -> tuple[float | None, float | None]:
+        """``allowance_left``'s ``remaining_allowance`` and ``resets_at``
+        after the run in ``container``."""
+        return None, None
+
     def _invalidate_credential(self, errors: str) -> CliAuthFailed:
         """Set the host credential aside as ``<name>.invalid`` and return
         the ``CliAuthFailed`` to raise."""
@@ -429,7 +435,8 @@ class CliReviewer(Reviewer):
             self._dump_debug_artifacts(ctx, prompt, staged.cmd, proc, usage)
             result = self.role.validate(
                 self._final_object(container, proc, error_text))
-            allowance_left(self.quota_key, self.allowance_limit)
+            allowance_left(self.quota_key, self.allowance_limit,
+                           *self._allowance_left(container))
             ctx.collect_into(
                 result, relay.opened_sessions() if relay is not None else [])
             if self.verbose:

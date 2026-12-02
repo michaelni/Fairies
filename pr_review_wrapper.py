@@ -765,7 +765,7 @@ def parse_args() -> argparse.Namespace:
     for flag, spec in (("--model", args.model),
                        *(("--extra-model", s) for s in args.extra_model)):
         prompt, sep, rest = spec.partition("=")
-        if not sep:
+        if not sep or ":" in prompt:
             prompt, rest = None, spec
         elif args.task != "pr":
             p.error(f"{flag} {spec!r}: a prompt can only be chosen for --task pr")
@@ -779,7 +779,7 @@ def parse_args() -> argparse.Namespace:
                        ("--combine-model", args.combine_model),
                        ("--vet-model", args.vet_model),
                        *(("--allowed-model", s) for s in args.allowed_model)):
-        if spec and "=" in spec:
+        if spec and "=" in spec.partition(":")[0]:
             p.error(f"{flag} {spec!r}: the prompt of this pass is fixed by the flag")
     args.reviewer_specs = [
         on_account

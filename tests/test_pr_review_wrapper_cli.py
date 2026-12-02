@@ -185,6 +185,14 @@ class MainPassPromptTests(unittest.TestCase):
             with self.subTest(flag=flag), self.assertRaises(SystemExit):
                 parse(flag, "code_review=openai:gpt-5.4")
 
+    def test_an_option_of_the_spec_is_not_a_prompt(self) -> None:
+        spec = "codex:gpt-5.6-sol:codex-home=/second"
+        args = parse("--model", spec, "--combine-model", spec,
+                     "--triage-model", spec, "--codex-host", "fairy@codexbox")
+        self.assertEqual([None], args.main_prompts)
+        self.assertEqual((spec, spec, spec),
+                         (args.model, args.combine_model, args.triage_model))
+
     def test_an_issue_run_takes_no_prompt(self) -> None:
         with self.assertRaises(SystemExit):
             parse("--task", "issue", "--model", "code_review=openai:gpt-5.4")

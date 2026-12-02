@@ -97,6 +97,7 @@ from common import (
 from git_util import (FORGE_REMOTES, RemoteUnresponsive, git_changed_paths, git_forge_remote,
                       git_merge_tree, git_remote_default_branch,
                       git_resolve_first, git_show_file)
+from account_fallback import Outcome
 import concurrency
 import llm_review_api
 from llm_review_api import (
@@ -1263,8 +1264,8 @@ def attach_turn_fallbacks(
     verbosity: str | None,
     failure_fails_run: bool,
 ) -> None:
-    """Set ``reviewer.fallbacks`` for provider-ended turns: the
-    flag-only --cyber-fallback-model reviewer first, then, with
+    """Set ``reviewer.fallbacks``: the --cyber-fallback-model reviewer,
+    for content flags only, first, then, with
     ``failure_fails_run`` (a sole main reviewer or the combiner), the
     --fallback-model reviewer. Both are built with the primary's
     role."""
@@ -1276,7 +1277,7 @@ def attach_turn_fallbacks(
                       verbosity=verbosity)
         for spec in specs if spec]
     if args.cyber_fallback_model:
-        chain[0].flag_only = True
+        chain[0].fallback_for = frozenset({Outcome.CYBER_FLAGGED})
     reviewer.fallbacks = tuple(chain)
 
 

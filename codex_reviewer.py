@@ -345,7 +345,7 @@ class CodexReviewer(CliReviewer):
             raise quota_exhausted(
                 self.quota_key,
                 f"{self.name}: plan usage limit reached; details: {details}",
-                _try_again_at(details))
+                _try_again_at(details), self.allowance_limit)
         # Treat the last-message file, not the exit code, as the
         # success signal: codex has exited 0 with no output.
         last_message = (container.read_file(

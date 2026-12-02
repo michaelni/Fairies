@@ -322,7 +322,8 @@ class GrokReviewer(CliReviewer):
         if "402 Payment Required" in error_text:
             raise quota_exhausted(
                 self.quota_key,
-                f"{self.name}: grok balance exhausted; errors: {error_text}")
+                f"{self.name}: grok balance exhausted; errors: {error_text}",
+                allowance_limit=self.allowance_limit)
         if "structured_output" not in result:
             raise GrokTurnFailed(
                 f"{self.name}: grok ended with {result.get('subtype')!r} and "

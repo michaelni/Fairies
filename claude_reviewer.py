@@ -211,7 +211,8 @@ class ClaudeReviewer(CliReviewer):
                 self.quota_key,
                 f"{self.name}: claude rate limit rejected; resets at "
                 f"{resets_at}; errors: {error_text or '-'}",
-                resets_at if isinstance(resets_at, (int, float)) else 0)
+                resets_at if isinstance(resets_at, (int, float)) else 0,
+                self.allowance_limit)
         raise ClaudeTurnFailed(
             f"{self.name}: claude ended with {result.get('subtype')!r} and "
             f"no structured_output; errors: {error_text or '-'}"

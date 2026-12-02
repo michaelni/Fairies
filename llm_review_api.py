@@ -61,7 +61,7 @@ from pathlib import Path
 from typing import TypeVar
 
 import account_log
-from account_fallback import Attempt, Outcome, usable_at
+from account_fallback import Account, Attempt, Outcome, next_account, usable_at
 from anthropic_common import ANTHROPIC_API_URL
 from common import JsonObject
 import concurrency
@@ -107,6 +107,7 @@ __all__ = [
     "build_review_schema",
     "build_triage_schema",
     "check_schema",
+    "ensure_account",
     "ensure_quota",
     "model_label",
     "model_needs_diff_tripwire",
@@ -1227,20 +1228,23 @@ class Reviewer(ABC):
 
     ``name`` is a short stable label (e.g. ``"openai:gpt-5.4"``) used in
     logs and recorded on the produced ``Review``. ``role`` is the
-    ``RoleSpec`` the instance executes. ``fallbacks`` are stand-in
-    reviewers ``review_with_turn_retries`` tries in order when this
-    reviewer's turns keep being ended by the provider; their own
-    ``fallbacks`` are not chained. A fallback with ``flag_only`` set
-    is used only for ``ProviderContentFlagged``; other turn failures skip it.
+    ``RoleSpec`` the instance executes. ``alternates`` are the same
+    reviewer on further accounts and ``fallbacks`` stand-in reviewers,
+    each for the failures in its ``fallback_for``;
+    ``review_with_turn_retries`` runs them as ``account_fallback`` rules.
+    Of theirs it follows only the ``alternates`` of a fallback.
     ``quota_key`` is the ``account_log`` key of the account the reviewer
-    spends, ``None`` for a backend without a quota hold.
+    spends, ``None`` for a backend without a quota hold, and
+    ``allowance_limit`` the share of that account's allowance it may use.
     """
 
     name: str
     role: RoleSpec
+    alternates: tuple["Reviewer", ...] = ()
     fallbacks: tuple["Reviewer", ...] = ()
-    flag_only: bool = False
+    fallback_for: frozenset[Outcome] = frozenset(Outcome)
     quota_key: str | None = None
+    allowance_limit: float = 1.0
 
     @abstractmethod
     def run(self, ctx: ReviewContext) -> dict[str, object]:
@@ -1272,70 +1276,94 @@ class Reviewer(ABC):
 StageResult = TypeVar("StageResult")
 
 
+def _accounts(reviewer: Reviewer, fallbacks: Sequence[Reviewer],
+              attempts: int) -> list[tuple[Reviewer, Account]]:
+    """Every account of ``reviewer`` and ``fallbacks``, with the reviewer
+    of each."""
+    return [
+        (on_account, Account(
+            name=on_account.name, fallback=fallback,
+            fallback_for=stand_in.fallback_for,
+            turn_attempts=1 if fallback else attempts,
+            allowance_limit=on_account.allowance_limit,
+            log=account_log.read(on_account.quota_key) if on_account.quota_key else ()))
+        for fallback, stand_in in enumerate((reviewer, *fallbacks))
+        for on_account in (stand_in, *stand_in.alternates)]
+
+
+def _choose_account(reviewer: Reviewer, fallbacks: Sequence[Reviewer], attempts: int,
+                    failed: Sequence[tuple[int, Outcome]],
+                    held: Sequence[QuotaExhausted]) -> tuple[int, Reviewer] | None:
+    """The index and reviewer of the account ``account_fallback`` runs
+    next, None when the failed turns leave none.
+
+    Raises ``QuotaExhausted``, due first among ``held`` and the held
+    accounts, when allowance is what keeps the next account from running.
+    """
+    reviewers, accounts = zip(*_accounts(reviewer, fallbacks, attempts))
+    now = time.time()
+    choice = next_account(accounts, failed, now)
+    if choice.index is not None:
+        return choice.index, reviewers[choice.index]
+    if not choice.held:
+        return None
+    holds = [*held, *(
+        _quota_hold(accounts[index].name, accounts[index].log,
+                    accounts[index].allowance_limit, now)
+        for index in choice.held if (index, Outcome.ALLOWANCE_EXHAUSTED) not in failed)]
+    raise QuotaExhausted("; ".join(map(str, holds)), min(hold.due_at for hold in holds))
+
+
+def ensure_account(reviewer: Reviewer) -> None:
+    """Raise ``QuotaExhausted`` while ``reviewer`` and its ``alternates``
+    are all held, due when the first of them is usable again."""
+    _choose_account(reviewer, (), 1, (), ())
+
+
 def review_with_turn_retries(
         reviewer: Reviewer, ctx: ReviewContext, attempts: int,
         call: Callable[[Reviewer, ReviewContext], StageResult] = (
             lambda reviewer, ctx: reviewer.review(ctx)),
 ) -> StageResult:
-    """Run ``call(reviewer, ctx)``, then the same for its ``fallbacks`` in order.
+    """Run ``call(reviewer, ctx)`` on the accounts ``account_fallback``
+    chooses among ``reviewer``, its ``alternates`` and its ``fallbacks``.
 
-    The first reviewer retries ``ProviderTurnFailed`` up to ``attempts``
-    (>= 1) total attempts; ``ProviderContentFlagged`` switches to the
-    next reviewer at the first flag instead, when there is one, and a
-    ``QuotaExhausted`` at once. A fallback is invoked at most once per
-    run: a stand-in may live on expensive API credits, so every failure
-    of one -- whatever the kind -- is raised as ``ProviderTurnFailed``,
-    which exits the wrapper EXIT_TURN_FAILED and thereby keeps the outer
-    --llm-max-attempts loop from invoking it again; except a quota hold,
-    raised as the ``QuotaExhausted`` due first among those met. A
-    ``flag_only`` fallback is reached only via a content flag; a spent
-    budget or a quota hold skips past it. The walk is forward only."""
-    pending = list(reviewer.fallbacks)
-    budget, is_fallback = attempts, False
+    ``reviewer`` may have ``attempts`` (>= 1) failed turns, a fallback
+    one: a stand-in may live on expensive API credits. When no account
+    is left the last ``ProviderTurnFailed`` is raised, or, when
+    allowance is what keeps the next account from running, a
+    ``QuotaExhausted`` due first among those met. Any other failure of
+    a fallback is raised as ``ProviderTurnFailed``, which exits the
+    wrapper EXIT_TURN_FAILED and thereby keeps the outer
+    --llm-max-attempts loop from invoking it again."""
+    failed: list[tuple[int, Outcome]] = []
     held: list[QuotaExhausted] = []
-
-    def stand_in() -> Reviewer | None:
-        while pending and pending[0].flag_only:
-            logger.info("%s handles only content flags; skipped",
-                        pending.pop(0).name)
-        return pending[0] if pending else None
-
+    failure: ProviderTurnFailed | None = None
     while True:
-        for attempt in range(1, budget + 1):
-            try:
-                return call(reviewer, ctx)
-            except ProviderTurnFailed as exc:
-                if isinstance(exc, ProviderContentFlagged) and pending:
-                    logger.warning(
-                        "%s: content flagged (%s); switching to %s",
-                        reviewer.name, exc, pending[0].name)
-                    break
-                if attempt < budget:
-                    logger.warning(
-                        "%s: provider ended the turn (%s); attempt %d/%d",
-                        reviewer.name, exc, attempt + 1, budget)
-                    continue
-                if stand_in() is None:
-                    raise
-                logger.warning(
-                    "%s: turn-failure budget spent (%s); switching to %s",
-                    reviewer.name, exc, pending[0].name)
-                break
-            except QuotaExhausted as exc:
-                held.append(exc)
-                if stand_in() is None:
-                    raise QuotaExhausted("; ".join(map(str, held)),
-                                         min(h.due_at for h in held))
-                logger.warning("%s: quota exhausted (%s); switching to %s",
-                               reviewer.name, exc, pending[0].name)
-                break
-            except Exception as exc:
-                if not is_fallback:
-                    raise
-                raise ProviderTurnFailed(
-                    f"fallback {reviewer.name} failed: {exc}") from exc
-        reviewer = pending.pop(0)
-        budget, is_fallback = 1, True
+        chosen = _choose_account(reviewer, reviewer.fallbacks, attempts, failed, held)
+        if chosen is None:
+            raise failure
+        index, on_account = chosen
+        if failed:
+            logger.info("%s: continuing on %s", reviewer.name, on_account.name)
+        try:
+            return call(on_account, ctx)
+        except QuotaExhausted as exc:
+            held.append(exc)
+            outcome = Outcome.ALLOWANCE_EXHAUSTED
+        except ProviderTurnFailed as exc:
+            failure = exc
+            outcome = (Outcome.CYBER_FLAGGED if isinstance(exc, ProviderContentFlagged)
+                       else Outcome.TURN_FAILED)
+        except Exception as exc:
+            if on_account in (reviewer, *reviewer.alternates):
+                raise
+            raise ProviderTurnFailed(
+                f"fallback {on_account.name} failed: {exc}") from exc
+        failed.append((index, outcome))
+        logger.warning("%s: %s (%s); attempt %d of the stage failed", on_account.name,
+                       outcome.name, held[-1] if outcome == Outcome.ALLOWANCE_EXHAUSTED
+                       else failure, len(failed))
 
 
 REVIEWER_PROGRESS_STATES = ("pending", "running", "done", "failed")

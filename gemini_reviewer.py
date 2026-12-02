@@ -124,13 +124,13 @@ class GeminiReviewer(Reviewer):
         return f"gemini/{self.api_key_env}/{self.model}"
 
     def run(self, ctx: ReviewContext) -> dict[str, object]:
-        ensure_quota(self.quota_key)
+        ensure_quota(self.quota_key, self.allowance_limit)
         system, texts = review_prompt(self.role, ctx, vendor="gemini", model=self.model)
         conversation = _Conversation(self, ctx, system, texts, review_tools(self.role, ctx))
         result = run_tool_loop(conversation, self.role, ctx, what="generate_content",
                                max_tool_rounds=self.max_tool_rounds,
                                exec_timeout_s=self.exec_timeout_s)
-        allowance_left(self.quota_key)
+        allowance_left(self.quota_key, self.allowance_limit)
         return result
 
 
@@ -174,7 +174,8 @@ class _Conversation(Conversation):
                     raise quota_exhausted(
                         reviewer.quota_key,
                         f"{reviewer.name}: daily quota {quota} exhausted: "
-                        f"{response.text[:2000]}")
+                        f"{response.text[:2000]}",
+                        allowance_limit=reviewer.allowance_limit)
             return response.raise_for_status().json()
 
         abort_if_cancelled()

@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -47,11 +48,12 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from account_fallback import Outcome  # noqa: E402
 from llm_prompt import COMBINER_ROLE, REVIEWER_ROLE  # noqa: E402
 from llm_review_api import (REVIEWER_PROGRESS_STATES, Review,  # noqa: E402
                             ReviewContext, Reviewer,
                             ProviderContentFlagged, ProviderTurnFailed,
-                            QuotaExhausted, quota_exhausted,
+                            QuotaExhausted, allowance_left, quota_exhausted,
                             review_with_turn_retries)
 from podman_host import ContainerInfraError, ContainerShellError, HostUnresponsive  # noqa: E402
 import pr_review_wrapper  # noqa: E402
@@ -578,6 +580,7 @@ class ReviewPrTests(unittest.TestCase):
         combiner = _FakeReviewer("combiner", Review("approve", "ok", model="c"))
         combiner.quota_key = "codex/home"
         quota_exhausted("codex/home", "plan usage limit reached")
+        combiner.fallbacks = (_FakeReviewer("fallback", Review("approve", "ok", model="f")),)
         with self.assertRaisesRegex(QuotaExhausted, "plan usage limit reached"):
             review_pipeline.review_pr(ctx, [reviewer], combiner)
         self.assertIsNone(reviewer.seen_drafts)
@@ -744,8 +747,8 @@ class AttachTurnFallbacksTests(unittest.TestCase):
         cyber, fb = r.fallbacks
         self.assertEqual("codex:gpt-5.6-sol+second-home", cyber.name)
         self.assertEqual("/second-home", str(cyber.credential_local.parent))
-        self.assertTrue(cyber.flag_only)
-        self.assertFalse(fb.flag_only)
+        self.assertEqual(frozenset({Outcome.CYBER_FLAGGED}), cyber.fallback_for)
+        self.assertEqual(frozenset(Outcome), fb.fallback_for)
         self.assertEqual("zai:glm-4.6", fb.name)
         self.assertEqual("low", fb.effort)
         self.assertIs(r.role, cyber.role)
@@ -779,6 +782,9 @@ class AttachTurnFallbacksTests(unittest.TestCase):
 class TurnRetryFallbackTests(unittest.TestCase):
     DRAFT = Review("minor_issues_approve", "ok", model="fallback")
 
+    def setUp(self) -> None:
+        isolate(self)
+
     def test_content_flag_switches_at_the_first_attempt(self) -> None:
         primary = _FlaggedReviewer("codex:sol", self.DRAFT, fail_times=99,
                                    exc_type=ProviderContentFlagged)
@@ -803,7 +809,7 @@ class TurnRetryFallbackTests(unittest.TestCase):
     def test_non_flag_failures_skip_a_flag_only_fallback(self) -> None:
         primary = _FlaggedReviewer("codex:sol", self.DRAFT, fail_times=99)
         cyber = _FlaggedReviewer("codex:sol+second", self.DRAFT, fail_times=0)
-        cyber.flag_only = True
+        cyber.fallback_for = frozenset({Outcome.CYBER_FLAGGED})
         glm = _FlaggedReviewer("zai:glm", self.DRAFT, fail_times=0)
         primary.fallbacks = (cyber, glm)
         with self.assertLogs("llm_review_api", level="WARNING"):
@@ -817,7 +823,7 @@ class TurnRetryFallbackTests(unittest.TestCase):
         primary = _FlaggedReviewer("codex:sol", self.DRAFT, fail_times=99,
                                    exc_type=ProviderContentFlagged)
         cyber = _FlaggedReviewer("codex:sol+second", self.DRAFT, fail_times=0)
-        cyber.flag_only = True
+        cyber.fallback_for = frozenset({Outcome.CYBER_FLAGGED})
         primary.fallbacks = (cyber,)
         with self.assertLogs("llm_review_api", level="WARNING"):
             out = review_with_turn_retries(primary, _ctx(), attempts=4)
@@ -884,7 +890,7 @@ class TurnRetryFallbackTests(unittest.TestCase):
     def test_a_held_primary_switches_to_its_fallback_at_once(self) -> None:
         primary = _HeldReviewer("codex:sol", 2000.0)
         flag_only = _FlaggedReviewer("codex:sol+second", self.DRAFT, fail_times=0)
-        flag_only.flag_only = True
+        flag_only.fallback_for = frozenset({Outcome.CYBER_FLAGGED})
         fallback = _FlaggedReviewer("zai:glm", self.DRAFT, fail_times=0)
         primary.fallbacks = (flag_only, fallback)
         with self.assertLogs("llm_review_api", level="WARNING"):
@@ -901,6 +907,50 @@ class TurnRetryFallbackTests(unittest.TestCase):
         self.assertEqual(1000.0, caught.exception.due_at)
         self.assertIn("codex:sol: quota exhausted; zai:glm: quota exhausted",
                       str(caught.exception))
+
+    def test_a_reviewer_out_of_allowance_runs_on_its_next_account(self) -> None:
+        primary = _HeldReviewer("codex:sol", 2000.0)
+        second = _FlaggedReviewer("codex:sol+second", self.DRAFT, fail_times=1)
+        primary.alternates = (second, _FlaggedReviewer("openai:sol", self.DRAFT, 0))
+        with self.assertLogs("llm_review_api", level="WARNING"):
+            out = review_with_turn_retries(primary, _ctx(), attempts=4)
+        self.assertIs(out, self.DRAFT)
+        self.assertEqual([2, 0], [r.calls for r in primary.alternates])
+
+    def test_an_account_held_by_its_log_is_passed_over_without_a_call(self) -> None:
+        primary = _FlaggedReviewer("codex:sol", self.DRAFT, fail_times=0)
+        second = _FlaggedReviewer("codex:sol+second", self.DRAFT, fail_times=0)
+        third = _FlaggedReviewer("openai:sol", self.DRAFT, fail_times=0)
+        primary.quota_key, second.quota_key = "codex/home", "codex/second"
+        primary.alternates, second.allowance_limit = (second, third), 0.9
+        quota_exhausted("codex/home", "plan usage limit reached")
+        review_with_turn_retries(primary, _ctx(), attempts=4)
+        allowance_left("codex/second", 0.9, 0.05, time.time() + 3600)
+        review_with_turn_retries(primary, _ctx(), attempts=4)
+        self.assertEqual([0, 1, 1], [primary.calls, second.calls, third.calls])
+
+    def test_every_account_held_raises_the_earliest_due_time(self) -> None:
+        primary = _FlaggedReviewer("codex:sol", self.DRAFT, fail_times=0)
+        primary.quota_key = "codex/home"
+        primary.alternates = (_HeldReviewer("codex:sol+second", time.time() + 7200),)
+        reset = time.time() + 3600
+        quota_exhausted("codex/home", "plan usage limit reached", reset)
+        with self.assertRaises(QuotaExhausted) as caught, \
+                self.assertLogs("llm_review_api", level="WARNING"):
+            review_with_turn_retries(primary, _ctx(), attempts=4)
+        self.assertAlmostEqual(reset, caught.exception.due_at, delta=2)
+        self.assertRegex(str(caught.exception),
+                         "^codex:sol\\+second: quota exhausted; BACKOFF, no provider "
+                         "call: codex:sol is held .*plan usage limit reached$")
+        self.assertEqual(0, primary.calls)
+
+    def test_a_failure_of_another_account_of_the_reviewer_is_not_a_fallbacks(self) -> None:
+        primary = _HeldReviewer("codex:sol", 2000.0)
+        primary.alternates = (_FailingReviewer("codex:sol+second"),)
+        with self.assertRaises(RuntimeError) as caught, \
+                self.assertLogs("llm_review_api", level="WARNING"):
+            review_with_turn_retries(primary, _ctx(), attempts=4)
+        self.assertNotIsInstance(caught.exception, ProviderTurnFailed)
 
     def test_two_fallbacks_run_in_order(self) -> None:
         primary = _FlaggedReviewer("codex:sol", self.DRAFT, fail_times=99,

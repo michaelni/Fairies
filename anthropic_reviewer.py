@@ -150,13 +150,13 @@ class AnthropicReviewer(Reviewer):
         return f"{self.name.partition(':')[0]}/{self.api_key_env}"
 
     def run(self, ctx: ReviewContext) -> dict[str, object]:
-        ensure_quota(self.quota_key)
+        ensure_quota(self.quota_key, self.allowance_limit)
         system, texts = review_prompt(self.role, ctx, vendor="anthropic", model=self.model)
         conversation = _Conversation(self, ctx, system, texts, review_tools(self.role, ctx))
         result = run_tool_loop(conversation, self.role, ctx, what="messages.create",
                                max_tool_rounds=self.max_tool_rounds,
                                exec_timeout_s=self.exec_timeout_s)
-        allowance_left(self.quota_key)
+        allowance_left(self.quota_key, self.allowance_limit)
         return result
 
 
@@ -212,7 +212,8 @@ class _Conversation(Conversation):
                                  "not retrying: %s", response.text[:2000])
                     raise quota_exhausted(reviewer.quota_key,
                                           f"{reviewer.name}: {response.text[:2000]}",
-                                          quota_reset_epoch(response.text))
+                                          quota_reset_epoch(response.text),
+                                          reviewer.allowance_limit)
                 response.raise_for_status()
                 error = body.get("error")
                 raise MessagesError(error if isinstance(error, dict) else {"message": response.text[:2000]})

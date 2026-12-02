@@ -343,7 +343,7 @@ class CliReviewer(Reviewer):
                 f"{self.name}: {self.backend} requires --{self.backend}-host; "
                 f"there is no local {self.backend} backend."
             )
-        ensure_quota(self.quota_key)
+        ensure_quota(self.quota_key, self.allowance_limit)
         use_shell = bool(ctx.machines) and ctx.open_shell is not None
         prompt = self._build_prompt(ctx, use_shell)
         excess_bytes = len(prompt.encode(errors="replace")) - self.max_prompt_bytes
@@ -429,7 +429,7 @@ class CliReviewer(Reviewer):
             self._dump_debug_artifacts(ctx, prompt, staged.cmd, proc, usage)
             result = self.role.validate(
                 self._final_object(container, proc, error_text))
-            allowance_left(self.quota_key)
+            allowance_left(self.quota_key, self.allowance_limit)
             ctx.collect_into(
                 result, relay.opened_sessions() if relay is not None else [])
             if self.verbose:

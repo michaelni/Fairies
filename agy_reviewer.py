@@ -293,7 +293,7 @@ class AgyReviewer(CliReviewer):
                     self.quota_key,
                     f"{self.name}: agy quota exhausted for {self.model} "
                     f"({bucket.get('name')}, resets {bucket.get('reset_time')})",
-                    resets_at)
+                    resets_at, self.allowance_limit)
         if result is None:
             raise RuntimeError(
                 f"{self.name}: agy produced no result event "

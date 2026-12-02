@@ -65,9 +65,8 @@ from common import JsonObject, dump_response_debug_artifacts
 from llm_prompt import REVIEWER_ROLE, generate_llm_prompt
 from llm_review_api import (BadModelOutput, BranchCollectionFailed,
                             ProviderTurnFailed, QuotaExhausted, ReviewContext,
-                            Reviewer, RoleSpec, ensure_quota)
+                            Reviewer, RoleSpec, allowance_left, ensure_quota)
 from podman_host import ContainerInfraError, ShellHostSpec
-import retry_backoff
 import shell_tool
 
 __all__ = [
@@ -230,7 +229,7 @@ class CliReviewer(Reviewer):
 
     @property
     def quota_key(self) -> str:
-        """The ``retry_backoff`` key of the credential's account."""
+        """The ``account_log`` key of the credential's account."""
         return f"{self.backend}/{self.credential_local}"
 
     @property
@@ -430,7 +429,7 @@ class CliReviewer(Reviewer):
             self._dump_debug_artifacts(ctx, prompt, staged.cmd, proc, usage)
             result = self.role.validate(
                 self._final_object(container, proc, error_text))
-            retry_backoff.record(self.quota_key, "")
+            allowance_left(self.quota_key)
             ctx.collect_into(
                 result, relay.opened_sessions() if relay is not None else [])
             if self.verbose:

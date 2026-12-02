@@ -49,7 +49,7 @@ import common  # noqa: E402
 import gemini_reviewer  # noqa: E402
 from llm_review_api import ProviderTurnFailed, QuotaExhausted  # noqa: E402
 from tests.test_anthropic_reviewer import _ctx, _FakeShell  # noqa: E402
-from tests.test_retry_backoff import isolate  # noqa: E402
+from tests.test_account_log import isolate  # noqa: E402
 
 QUOTA_429 = json.loads((Path(__file__).parent / "fixtures" / "gemini"
                         / "free_tier_429.json").read_text())

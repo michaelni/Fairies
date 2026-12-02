@@ -60,14 +60,14 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TypeVar
 
+import account_log
+from account_fallback import Attempt, Outcome, usable_at
 from anthropic_common import ANTHROPIC_API_URL
 from common import JsonObject
 import concurrency
 from podman_host import (ContainerInfraError, ContainerShellSession, HostUnresponsive,
                          ShellHostSpec)
 from prompt_budget import fit_strings, string_bytes
-import retry_backoff
-from retry_backoff import RetryTooSoon
 
 __all__ = [
     "ANTHROPIC_ENDPOINTS",
@@ -79,7 +79,6 @@ __all__ = [
     "ISSUE_REPORT_CLASSIFICATIONS",
     "ISSUE_REPORT_SCHEMA",
     "MAX_PERSIST_BRANCHES",
-    "QUOTA_BACKOFF_BASE_S",
     "TERMINAL_ROUTES",
     "TRIAGE_REQUESTABLE_EFFORTS",
     "TRIAGE_ROUTES",
@@ -104,6 +103,7 @@ __all__ = [
     "RoleSpec",
     "SchemaError",
     "SelfReportedViolation",
+    "allowance_left",
     "build_review_schema",
     "build_triage_schema",
     "check_schema",
@@ -351,41 +351,73 @@ class BranchCollectionFailed(RuntimeError):
 
 
 class QuotaExhausted(RuntimeError):
-    """The account's balance or usage window is exhausted; ``due_at`` is
-    the epoch second of the next attempt ``retry_backoff`` allows."""
+    """The account's allowance is spent or over its limit; ``due_at`` is
+    the epoch second ``account_fallback.usable_at`` allows its next use."""
 
     def __init__(self, message: str, due_at: float) -> None:
         super().__init__(message)
         self.due_at = due_at
 
 
-QUOTA_BACKOFF_BASE_S = 15 * 60
-
-
-def ensure_quota(account: str) -> None:
-    """Raise ``QuotaExhausted`` while ``retry_backoff`` holds every fairy
-    process off ``account``."""
-    try:
-        retry_backoff.ensure_due(account, QUOTA_BACKOFF_BASE_S)
-    except RetryTooSoon as exc:
-        raise QuotaExhausted(f"BACKOFF, no provider call: {exc}",
-                             time.time() + exc.wait_seconds) from exc
-
-
-def quota_exhausted(account: str, error: str, resets_at: float = 0) -> QuotaExhausted:
-    """Record ``error`` as an exhaustion of ``account``, which holds every
-    fairy process off it for ``QUOTA_BACKOFF_BASE_S`` doubled per
-    consecutive exhaustion, and return the ``QuotaExhausted`` to raise.
-    While a hold is in effect the exhaustion is one another pass already
-    recorded and is not counted again.
-
-    resets_at: epoch second the server says the quota resets, 0 when it
-               named none
-    """
-    if not retry_backoff.due_in(account, QUOTA_BACKOFF_BASE_S):
-        retry_backoff.record(account, error, resets_at)
+def _quota_hold(account: str, log: Sequence[Attempt], allowance_limit: float,
+                now: float) -> QuotaExhausted | None:
+    due_at = usable_at(log, allowance_limit)
+    if due_at <= now:
+        return None
     return QuotaExhausted(
-        error, time.time() + retry_backoff.due_in(account, QUOTA_BACKOFF_BASE_S))
+        f"BACKOFF, no provider call: {account} is held for another "
+        f"{due_at - now:.0f}s with {log[-1].remaining_allowance:.0%} of its "
+        f"allowance left; last failure (possibly another process' call): "
+        f"{log[-1].error or '-'}", due_at)
+
+
+def ensure_quota(account: str, allowance_limit: float = 1.0) -> None:
+    """Raise ``QuotaExhausted`` while every fairy process is held off
+    ``account`` for having used ``allowance_limit`` of its allowance."""
+    if hold := _quota_hold(account, account_log.read(account), allowance_limit,
+                           time.time()):
+        raise hold
+
+
+def _log_use(account: str, allowance_limit: float, use: Attempt) -> None:
+    """Log ``use`` of ``account``. One that leaves the account over
+    ``allowance_limit`` while it is already held for that is what another
+    pass already logged, and is not logged again."""
+    over_limit = usable_at((use,), allowance_limit) > 0
+    if not (over_limit and _quota_hold(account, account_log.read(account),
+                                       allowance_limit, use.time)):
+        account_log.record(account, use, forget_earlier=not over_limit)
+
+
+def quota_exhausted(account: str, error: str, resets_at: float = 0,
+                    allowance_limit: float = 1.0) -> QuotaExhausted:
+    """Log ``error`` as an exhaustion of ``account``, which holds every
+    fairy process off it, and return the ``QuotaExhausted`` to raise.
+
+    resets_at:       epoch second the server says the quota resets, 0
+                     when it named none
+    allowance_limit: share of the allowance the caller may use
+    """
+    _log_use(account, allowance_limit, Attempt(
+        time=time.time(), remaining_allowance=0,
+        allowance_resets_at=resets_at or None, error=" ".join(error.split())))
+    return QuotaExhausted(error, usable_at(account_log.read(account), allowance_limit))
+
+
+def allowance_left(account: str, allowance_limit: float = 1.0,
+                   remaining_allowance: float | None = None,
+                   resets_at: float | None = None) -> None:
+    """Log a successful use of ``account``, which holds every fairy
+    process off it once ``allowance_limit`` of its allowance is used.
+
+    remaining_allowance: share of the allowance left, 0.0 to 1.0; None
+                         when the provider does not say
+    resets_at:           epoch second the allowance is whole again, None
+                         when the provider named none
+    """
+    _log_use(account, allowance_limit, Attempt(
+        time=time.time(), remaining_allowance=remaining_allowance,
+        allowance_resets_at=resets_at))
 
 
 # Distinct non-zero exit code for "the model's JSON did not match the
@@ -1200,7 +1232,7 @@ class Reviewer(ABC):
     reviewer's turns keep being ended by the provider; their own
     ``fallbacks`` are not chained. A fallback with ``flag_only`` set
     is used only for ``ProviderContentFlagged``; other turn failures skip it.
-    ``quota_key`` is the ``retry_backoff`` key of the account the reviewer
+    ``quota_key`` is the ``account_log`` key of the account the reviewer
     spends, ``None`` for a backend without a quota hold.
     """
 

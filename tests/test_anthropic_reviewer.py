@@ -50,13 +50,14 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import account_log  # noqa: E402
 import common  # noqa: E402
 import podman_host  # noqa: E402
 from llm_review_api import BadModelOutput, QuotaExhausted, ReviewContext  # noqa: E402
 import anthropic_reviewer  # noqa: E402
 import llm_prompt  # noqa: E402
 from test_anthropic_retry import OPENROUTER_EMPTY_BODY, ZAI_USAGE_WINDOW_BODY  # noqa: E402
-from test_retry_backoff import isolate  # noqa: E402
+from test_account_log import isolate  # noqa: E402
 
 
 def _reply(content: list[dict]) -> dict:
@@ -80,7 +81,7 @@ class _ScriptedClient:
 
 class _IsolatedCase(unittest.TestCase):
     def setUp(self) -> None:
-        self.records = isolate(self)
+        isolate(self)
 
 
 class _FakeShell:
@@ -276,10 +277,8 @@ class AnthropicReviewLoopTests(_IsolatedCase):
                 self.assertLogs(anthropic_reviewer.logger, "ERROR"):
             reviewer.run(_ctx(None))
         sleep.assert_not_called()
-        record, = self.records.iterdir()
-        self.assertAlmostEqual(time.time() + 543,
-                               float(record.read_text(encoding="utf-8").split(" ")[0]),
-                               delta=2)
+        exhaustion, = account_log.read(reviewer.quota_key)
+        self.assertAlmostEqual(time.time() + 543, exhaustion.allowance_resets_at, delta=2)
         with self.assertRaisesRegex(QuotaExhausted, "possibly another process"):
             reviewer.run(_ctx(None))
         self.assertEqual(1, len(client.calls))

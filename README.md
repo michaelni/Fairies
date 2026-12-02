@@ -69,7 +69,7 @@ or when a watch cannot be set up (logged), they poll every second:
 - A provider's exhausted balance or usage window (codex's plan limit,
   z.ai's 1113/1308/1310, grok's 402, an agy bucket, Gemini's daily
   quota) holds that account for every fairy process on the machine,
-  recorded under `~/.fairy/retry_backoff/`, until the reset the provider
+  recorded under `~/.fairy/account_log/`, until the reset the provider
   named and at least 15 minutes, doubling per repeat; a ticket whose
   every reviewer is held waits in `error/` until the first is due. Delete
   the account's file there to release it earlier, e.g. after buying

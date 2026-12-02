@@ -56,7 +56,7 @@ from llm_review_api import (REVIEWER_PROGRESS_STATES, Review,  # noqa: E402
 from podman_host import ContainerInfraError, ContainerShellError, HostUnresponsive  # noqa: E402
 import pr_review_wrapper  # noqa: E402
 import review_pipeline  # noqa: E402
-from test_retry_backoff import isolate  # noqa: E402
+from test_account_log import isolate  # noqa: E402
 from codex_reviewer import CodexReviewer, CodexTurnFailed  # noqa: E402
 import workset  # noqa: E402
 from openai_reviewer import OpenAIReviewer  # noqa: E402

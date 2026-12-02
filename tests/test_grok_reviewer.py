@@ -61,7 +61,7 @@ from llm_prompt import REVIEWER_ROLE
 from llm_review_api import ProviderTurnFailed, QuotaExhausted
 from prompt_budget import CUT_MARK
 from test_cli_container import ROLE, FakeCliContainer, make_ctx
-from test_retry_backoff import isolate
+from test_account_log import isolate
 
 GROK_HOST = podman_host.parse_shell_host("fairy@grokbox")
 

@@ -44,13 +44,15 @@ import sys
 import time
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import account_log
 import cli_reviewer
 import codex_reviewer
+import llm_review_api
 import concurrency
 import podman_host
 import review_pipeline
 from test_cli_container import MACHINES, ROLE, FakeCliContainer, make_ctx
-from test_retry_backoff import isolate
+from test_account_log import isolate
 from cli_reviewer import CliAuthFailed
 from codex_reviewer import (
     CodexReviewer,
@@ -218,7 +220,7 @@ _USAGE_LIMIT_EVENT = (
 
 class CodexReviewerRunTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.records = isolate(self)
+        isolate(self)
 
     def _reviewer(self, *, codex_home=None, **kw):
         return CodexReviewer(
@@ -361,10 +363,10 @@ class CodexReviewerRunTests(unittest.TestCase):
             self._run(reviewer=reviewer, jsonl=_USAGE_LIMIT_EVENT, last_message=None,
                       returncode=1)
         self.assertGreater(caught.exception.due_at, time.time() + 600)
-        record, = self.records.iterdir()
+        exhaustion, = account_log.read(reviewer.quota_key)
         self.assertEqual(
-            f"{calendar.timegm(time.strptime('2099-08-08 03:34', '%Y-%m-%d %H:%M'))}",
-            record.read_text(encoding="utf-8").split(" ")[0])
+            calendar.timegm(time.strptime('2099-08-08 03:34', '%Y-%m-%d %H:%M')),
+            exhaustion.allowance_resets_at)
         self.assertEqual(1, len(self.container.run_cmds))
         with self.assertRaisesRegex(QuotaExhausted, "possibly another process"):
             self._run(reviewer=reviewer, jsonl=_USAGE_LIMIT_EVENT, last_message=None,
@@ -376,10 +378,9 @@ class CodexReviewerRunTests(unittest.TestCase):
         with self.assertRaises(QuotaExhausted):
             self._run(reviewer=reviewer, jsonl=_USAGE_LIMIT_EVENT, last_message=None,
                       returncode=1)
-        record, = self.records.iterdir()
-        record.write_text("")
-        self._run(reviewer=reviewer)
-        self.assertEqual([], list(self.records.iterdir()))
+        with mock.patch.object(llm_review_api.time, "time", return_value=4102444800 + 1):
+            self._run(reviewer=reviewer)
+            self._run(reviewer=reviewer)
 
     def test_missing_final_message_is_error(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "no final message"):

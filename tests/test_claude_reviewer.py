@@ -55,7 +55,7 @@ from claude_reviewer import (
 from cli_reviewer import CliAuthFailed
 from llm_review_api import ProviderTurnFailed, QuotaExhausted
 from test_cli_container import ROLE, FakeCliContainer, make_ctx
-from test_retry_backoff import isolate
+from test_account_log import isolate
 
 CLAUDE_HOST = podman_host.parse_shell_host("fairy@claudebox")
 

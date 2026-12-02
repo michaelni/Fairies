@@ -48,11 +48,10 @@ import concurrency
 from common import (LLM_HTTP_TIMEOUT_S, JsonObject, call_with_retry,
                     dump_response_debug_artifacts, load_api_key)
 from llm_prompt import REVIEWER_ROLE
-from llm_review_api import (ReviewContext, Reviewer, RoleSpec, ensure_quota,
+from llm_review_api import (ReviewContext, Reviewer, RoleSpec, allowance_left, ensure_quota,
                             quota_exhausted)
 from anthropic_common import (ANTHROPIC_API_URL, MessagesError, is_quota_exhausted,
                               quota_reset_epoch, retryable)
-import retry_backoff
 from shell_tool import abort_if_cancelled
 from tool_loop import Conversation, ToolCall, review_prompt, review_tools, run_tool_loop
 
@@ -147,7 +146,7 @@ class AnthropicReviewer(Reviewer):
 
     @property
     def quota_key(self) -> str:
-        """The ``retry_backoff`` key of the key variable's account."""
+        """The ``account_log`` key of the key variable's account."""
         return f"{self.name.partition(':')[0]}/{self.api_key_env}"
 
     def run(self, ctx: ReviewContext) -> dict[str, object]:
@@ -157,7 +156,7 @@ class AnthropicReviewer(Reviewer):
         result = run_tool_loop(conversation, self.role, ctx, what="messages.create",
                                max_tool_rounds=self.max_tool_rounds,
                                exec_timeout_s=self.exec_timeout_s)
-        retry_backoff.record(self.quota_key, "")
+        allowance_left(self.quota_key)
         return result
 
 

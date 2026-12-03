@@ -423,6 +423,18 @@ class GrokReviewerRunTests(unittest.TestCase):
         (read_back,) = [p for p, _ in self.container.read_file_calls]
         self.assertEqual(f"/grok-home/{CREDENTIAL_NAME}", read_back)
 
+    def test_a_login_refreshed_later_is_not_replaced_by_an_earlier_one(self) -> None:
+        def login(create_time):
+            return json.dumps({"scope": {"key": create_time, "create_time": create_time}})
+        earlier, later = (login("2026-11-30T20:53:40.665623700Z"),
+                          login("2026-11-30T21:32:13.898927603Z"))
+        for on_host, in_container, kept in ((later, earlier, later), (later, later, later),
+                                            (earlier, later, later), ("{}", earlier, earlier)):
+            home = _grok_home(on_host)
+            self._run(reviewer=self._reviewer(grok_home=home),
+                      refreshed_credential=in_container)
+            self.assertEqual(kept, Path(home, CREDENTIAL_NAME).read_text(encoding="utf-8"))
+
     def test_no_result_line_is_a_crash_that_poisons(self) -> None:
         poisoned = self._poisoned_after(RuntimeError, stdout="", returncode=137)
         self.assertEqual(1, len(poisoned))

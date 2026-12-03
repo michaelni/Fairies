@@ -220,6 +220,7 @@ class GrokReviewer(CliReviewer):
         f"Wrapper-side directory holding grok's {CREDENTIAL_NAME}, or an xAI "
         f"API key in {API_KEY_NAME}, copied into the grok container. "
         f"Default: grok's own ~/{default_home}.")
+    credential_issued = staticmethod(lambda logins: [*logins.values()][0]["create_time"])
     login_hint = (f"run `grok login` and copy its {CREDENTIAL_NAME} to --grok-home, "
                   f"or put an xAI API key in {API_KEY_NAME} there")
     max_prompt_bytes = 300_000

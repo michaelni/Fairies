@@ -285,6 +285,7 @@ class CodexReviewer(CliReviewer):
         "Wrapper-side CODEX_HOME: the auth.json copied into the codex "
         "container and the models_cache.json used to harden the tool "
         "catalog. Default: the environment / codex's ~/.codex.")
+    credential_issued = staticmethod(lambda auth: auth["last_refresh"])
     login_hint = "run `codex login` for the deployment's CODEX_HOME"
     # more than 1,048,576 input chars per turn was observed to be rejected by codex
     max_patch_bytes = 300_000

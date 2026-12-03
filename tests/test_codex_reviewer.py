@@ -561,6 +561,15 @@ class CodexReviewerRunTests(unittest.TestCase):
         self.assertEqual(
             rotated, Path(home, "auth.json").read_text(encoding="utf-8"))
 
+    def test_a_login_refreshed_later_is_not_replaced_by_an_earlier_one(self) -> None:
+        earlier, later = ('{"last_refresh": "2026-11-20T05:02:39.030385199Z"}',
+                          '{"last_refresh": "2026-11-20T05:02:39.186697131Z"}')
+        for on_host, in_container, kept in ((later, earlier, later), (earlier, later, later)):
+            home = _codex_home_ready()
+            Path(home, "auth.json").write_text(on_host, encoding="utf-8")
+            self._run(reviewer=self._reviewer(codex_home=home), refreshed_auth=in_container)
+            self.assertEqual(kept, Path(home, "auth.json").read_text(encoding="utf-8"))
+
     def test_non_json_final_message_is_bad_model_output(self) -> None:
         with self.assertRaises(BadModelOutput):
             self._run(last_message="I approve of this patch.")

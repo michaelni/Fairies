@@ -51,6 +51,7 @@ socket ever crosses the host boundary.
 
 from __future__ import annotations
 
+from datetime import datetime
 import json
 import logging
 import os
@@ -245,7 +246,7 @@ MAX_AUTH_BYTES = 256 * 1024
 
 def persist_refreshed_auth(
     container: CliContainer, container_path: str, auth_local: Path,
-    *, copied_in: str,
+    *, copied_in: str, issued: Callable[[dict], str] | None = None,
 ) -> None:
     """Copy a mid-run token refresh back to the host credential file.
 
@@ -254,7 +255,8 @@ def persist_refreshed_auth(
     atomically replaces the host file (0600), keeping the replaced
     credentials as ``<name>.bak`` (0600). A credential the run left as
     it was is not written back: the host file may hold a refresh by a
-    concurrent run.
+    concurrent run. Nor is one that ``issued``, the ISO 8601 time a
+    parsed credential was issued at, dates no later than the host's.
     A read/parse failure just logs -- the run already succeeded, so a
     stale host token surfaces as an auth error on a later run rather
     than failing this one.
@@ -281,6 +283,16 @@ def persist_refreshed_auth(
         if auth_local.is_file() else ""
     if refreshed == current:
         return
+    if issued is not None and current:
+        try:
+            host_is_later = datetime.fromisoformat(issued(json.loads(current))) \
+                >= datetime.fromisoformat(issued(parsed))
+        except (LookupError, TypeError, ValueError, AttributeError):
+            host_is_later = False
+        if host_is_later:
+            logger.warning("%s was refreshed later than the %s of the container; "
+                           "not replaced", auth_local, container_path)
+            return
 
     def write_0600(path: Path, text: str) -> None:
         fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

@@ -159,6 +159,9 @@ class CliReviewer(Reviewer):
         to fit
     ``login_hint``
         how a human restores a rejected credential
+    ``credential_issued``
+        the ISO 8601 time a parsed credential was issued at; None when
+        the credential does not tell
 
     ``default_image``, the tag of the backend's image, follows from
     ``backend``.
@@ -183,6 +186,7 @@ class CliReviewer(Reviewer):
     max_bundle_bytes: int
     max_prompt_bytes = sys.maxsize
     login_hint: str
+    credential_issued: Callable[[dict], str] | None = None
 
     def __init_subclass__(cls, **kwargs: object) -> None:
         super().__init_subclass__(**kwargs)
@@ -421,7 +425,8 @@ class CliReviewer(Reviewer):
                     persist_refreshed_auth(
                         container, self.credential_container_path,
                         self.credential_local,
-                        copied_in=credential.read_text(encoding="utf-8"))
+                        copied_in=credential.read_text(encoding="utf-8"),
+                        issued=self.credential_issued)
                 elapsed = time.monotonic() - started
 
             if relay is not None:

@@ -1290,7 +1290,7 @@ def unattended_posting_block(branches: Sequence[JsonObject]) -> str | None:
     vetter says, or None when they may go out unattended."""
     for count, limit, what in (
             (sum(1 for record in branches if record.get("pr")), 1, "pull requests"),
-            (sum(1 for record in branches if record.get("mode") != "delete"), 3, "pushed branches"),
+            (sum(1 for record in branches if record.get("mode") != "delete"), 5, "pushed branches"),
             (sum(len(base64.b64decode(record.get("bundle") or "")) for record in branches),
              512 * 1024, "bytes of git bundles")):
         if count > limit:

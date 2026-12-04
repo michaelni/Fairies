@@ -69,7 +69,7 @@ import subprocess
 import sys
 import time
 from threading import Event
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import replace as dataclasses_replace
 from datetime import datetime, timedelta, timezone
 from functools import partial
@@ -487,6 +487,17 @@ def _review_stands(kind: str, ticket: dict, item: dict,
                 ticket.get("review_requesters") or (), snapshot,
                 ticket.get("expected_updated_at"))
     return stands
+
+
+def _series_changed(kind: str, item: dict, snapshot: dict | None,
+                    expected_head_sha: str | None,
+                    expected_patch_ids: Sequence[str] | None) -> bool:
+    """Whether the forge ``item``, whose items/ record is ``snapshot``,
+    is a PR that no longer has the series a review saw."""
+    return kind == "pr" and fairy.get_pr_head_sha(item) != expected_head_sha \
+        and not (snapshot is not None
+                 and fairy.series_kept(snapshot, expected_head_sha,
+                                       expected_patch_ids))
 
 
 def _fail_requested_evals(db: filedb.Db, kind: str, tokens: Collection[str],
@@ -1357,11 +1368,9 @@ def send_one(db: filedb.Db, ns: argparse.Namespace, kind: str,
             else closed_item_reason(ns, kind, item, decision)
         review_again = False
         if reason is None:
-            code_changed = kind == "pr" \
-                and fairy.get_pr_head_sha(item) != decision.expected_head_sha \
-                and not (snapshot is not None
-                         and fairy.series_kept(snapshot, decision.expected_head_sha,
-                                               decision.expected_patch_ids))
+            code_changed = _series_changed(kind, item, snapshot,
+                                           decision.expected_head_sha,
+                                           decision.expected_patch_ids)
             review_again = code_changed and ticket.get("agent_promoted") \
                 and not ticket.get("reviewed_again") \
                 and ticket.get("author") not in (ticket.get("review_requesters") or ())

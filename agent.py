@@ -632,14 +632,25 @@ def _scan_items(db, ns, kind, items, *, now, cache, self_login, forced_ns,
                 _fail_requested_evals(db, kind, evals.get(number, ()),
                                       f"prepare failed: {exc}")
                 continue
-        if prior == "reviewed" and number not in forced_ns \
+        held_over_new_commits = bool(
+            prior == "reviewed" and prior_data and ns.vetted_auto_mode
+            and (prior_data.get("vetting") or {}).get("hold_for_human_inspection")
+            and not isinstance(prepared, fairy.Decision)
+            and _series_changed(kind, item, snapshot,
+                                prior_data.get("expected_head_sha"),
+                                prior_data.get("expected_patch_ids")))
+        if held_over_new_commits:
+            logger.info("%s #%d: new commits since the held review; reviewing again",
+                        kind, number)
+        elif prior == "reviewed" and number not in forced_ns \
                 and not (ns.auto_mode and (prior_data or {}).get("send_blocked")):
             # A reviewed/ verdict awaiting its send or the operator is
             # posted as it is, changed item or not: requeueing here
             # replaced it with whatever the fresh round produced
             # (production: #23863 after a blocked y, #21117 before
             # any y -- genuine data loss). Auto mode re-reviews only a
-            # verdict the send refused.
+            # verdict the send refused, vetted auto mode only a held
+            # verdict whose PR got new commits.
             _refresh_activity(db, prior, kind, token, prepared, item)
             continue
         if isinstance(prepared, fairy.Decision):

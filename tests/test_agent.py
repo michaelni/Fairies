@@ -731,17 +731,39 @@ class ReuseTests(AgentCase):
         self.scan([make_pr(1)])
         self.assertEqual(self.db.find("pr", "1"), "reviewed")
 
-    def test_vetted_auto_mode_keeps_a_stale_verdict_for_the_operator(self) -> None:
+    def held_verdict(self, number: str, **fields) -> None:
+        self.db.push("reviewed", "pr", number, {
+            "review": {"classification": "moderate_issues", "message": "KEEP"},
+            "expected_updated_at": "2026-07-01T00:00:00Z",  # PR changed since
+            "expected_head_sha": "old",
+            "vetting": {"hold_for_human_inspection": True, "reason": ""}, **fields})
+
+    def test_vetted_auto_mode_keeps_a_stale_passed_verdict_for_the_send(self) -> None:
         self.ns.vetted_auto_mode = True
-        for number, hold in (("1", False), ("2", True)):
-            self.db.push("reviewed", "pr", number, {
-                "review": {"classification": "moderate_issues", "message": "KEEP"},
-                "expected_updated_at": "2026-07-01T00:00:00Z",  # PR changed since
-                "expected_head_sha": "old",
-                "vetting": {"hold_for_human_inspection": hold, "reason": ""}})
+        self.held_verdict("1", vetting={"hold_for_human_inspection": False, "reason": ""})
+        self.scan([make_pr(1)])
+        self.assertEqual(self.db.get("reviewed", "pr", "1")["review"]["message"], "KEEP")
+
+    def test_vetted_auto_mode_reviews_a_held_verdict_again_over_new_commits(self) -> None:
+        self.ns.vetted_auto_mode = True
+        self.held_verdict("1")
+        self.scan([make_pr(1)])
+        self.assertEqual(self.db.find("pr", "1"), "queued")
+
+    def test_a_held_verdict_stands_without_new_commits_or_past_a_gate_skip(self) -> None:
+        self.ns.vetted_auto_mode = True
+        self.held_verdict("1", expected_head_sha=fairy.get_pr_head_sha(make_pr(1)))
+        self.held_verdict("2")
+        self.prepare.side_effect = lambda ns, pr, **kw: \
+            gate_skip(pr) if pr["number"] == 2 else prepared_for(pr)
         self.scan([make_pr(1), make_pr(2)])
         for number in ("1", "2"):
             self.assertEqual(self.db.get("reviewed", "pr", number)["review"]["message"], "KEEP")
+
+    def test_manual_mode_keeps_a_held_verdict_over_new_commits(self) -> None:
+        self.held_verdict("1")
+        self.scan([make_pr(1)])
+        self.assertEqual(self.db.get("reviewed", "pr", "1")["review"]["message"], "KEEP")
 
     def test_s_and_x_during_the_slow_prepare_are_not_clobbered(self) -> None:
         # Same race as the y test below, for the decline actions: the

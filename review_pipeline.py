@@ -304,22 +304,25 @@ def run_triage(triager: Reviewer, ctx: ReviewContext) -> dict[str, object] | Non
 
 def vet_review(vetter: Reviewer, ctx: ReviewContext) -> dict[str, object]:
     """Run the vetter role over ``ctx``, retrying provider-ended turns.
-    A container infrastructure failure is raised; any other failure
-    holds the verdict for human inspection with the failure as its
-    reason."""
-    try:
-        result = review_with_turn_retries(
-            vetter, ctx, TURN_FAILED_VETTER_ATTEMPTS,
-            lambda reviewer, ctx: reviewer.run(ctx))
-    except ContainerInfraError:
-        raise
-    except Exception as exc:
-        logger.warning("vet stage failed with %s: %s", type(exc).__name__,
-                       str(exc).replace("\n", " "))
-        return {"hold_for_human_inspection": True,
-                "reason": f"vet stage failed: {type(exc).__name__}: {exc}"}
-    logger.info("vet decision hold_for_human_inspection=%s reason=%r",
-                result["hold_for_human_inspection"], result["reason"])
+    A hold stands only when a second run holds too. A container
+    infrastructure failure is raised; any other failure counts as a
+    hold with the failure as its reason."""
+    for _ in range(2):
+        try:
+            result = review_with_turn_retries(
+                vetter, ctx, TURN_FAILED_VETTER_ATTEMPTS,
+                lambda reviewer, ctx: reviewer.run(ctx))
+        except ContainerInfraError:
+            raise
+        except Exception as exc:
+            logger.warning("vet stage failed with %s: %s", type(exc).__name__,
+                           str(exc).replace("\n", " "))
+            result = {"hold_for_human_inspection": True,
+                      "reason": f"vet stage failed: {type(exc).__name__}: {exc}"}
+        logger.info("vet decision hold_for_human_inspection=%s reason=%r",
+                    result["hold_for_human_inspection"], result["reason"])
+        if not result["hold_for_human_inspection"]:
+            break
     return result
 
 

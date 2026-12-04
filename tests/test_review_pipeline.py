@@ -326,9 +326,19 @@ class VetReviewTests(unittest.TestCase):
         self.assertEqual({"hold_for_human_inspection": False, "reason": "r"}, out)
 
     def test_a_failed_run_holds_with_the_failure_as_reason(self) -> None:
-        out = review_pipeline.vet_review(_FakeVetter(RuntimeError("boom")), _ctx())
+        out = review_pipeline.vet_review(
+            _FakeVetter(RuntimeError("boom"), RuntimeError("boom")), _ctx())
         self.assertIs(True, out["hold_for_human_inspection"])
         self.assertEqual("vet stage failed: RuntimeError: boom", out["reason"])
+
+    def test_a_hold_stands_only_when_a_second_run_holds_too(self) -> None:
+        hold = {"hold_for_human_inspection": True, "reason": "h"}
+        passed = {"hold_for_human_inspection": False, "reason": "p"}
+        self.assertEqual(passed, review_pipeline.vet_review(_FakeVetter(hold, passed), _ctx()))
+        self.assertEqual(hold, review_pipeline.vet_review(_FakeVetter(hold, dict(hold)), _ctx()))
+        vetter = _FakeVetter(passed, hold)
+        self.assertEqual(passed, review_pipeline.vet_review(vetter, _ctx()))
+        self.assertEqual([hold], vetter._results)
 
     def test_a_container_infra_failure_is_raised(self) -> None:
         failure = ContainerInfraError(

@@ -789,7 +789,7 @@ Outside this path, maintainers can manually push changes when needed.
 - Refer to specifications by their official title. NEVER link to a place that sells anything. Especially not to places that sell specifications.
 - If you need information, that is unavailable to you but that is likely available to the {"pull request author" if pr else "issue reporter"} then ask him/her in the message.
 - If you find an issue and the solution is clear, simple, complete, and aligned with the actual goal of the {subject}, provide it as a copy-pasteable code/comment snippet{" and or persist a branch with the fix if the fix is more than a simple snippet" * persist_branches}.
-- If you suggest a solution, review it as well and document any issues it has.
+- Review a solution you suggest like a patch from someone else: apply it, build it, and run every case in which the changed code behaves differently than before, not only the case you aim at; consider other callers, cleanup paths and damaged input. State what you ran, and list every behaviour the solution changes beyond its aim as an issue of the solution; label a solution you did not run as untested.
 
 {f'''##Message layout
 {"The author reads the message to act on it, the maintainers to decide on the merge." if pr else "The reporter reads the message to act on it, the maintainers to decide how to resolve the issue."} Lay it out as:

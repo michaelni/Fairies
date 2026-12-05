@@ -94,6 +94,7 @@ __all__ = [
     "REPRO_REFUSE",
     "BadModelOutput",
     "BranchCollectionFailed",
+    "LoginFailed",
     "ProviderContentFlagged",
     "ProviderTurnFailed",
     "QuotaExhausted",
@@ -349,6 +350,10 @@ class BranchCollectionFailed(RuntimeError):
     """Packing the verdict's declared branches out of the review
     containers failed -- after the model finished, so it is no evidence
     about the model or the containers."""
+
+
+class LoginFailed(RuntimeError):
+    """The account cannot log in until a human restores its login."""
 
 
 class QuotaExhausted(RuntimeError):
@@ -1330,7 +1335,8 @@ def review_with_turn_retries(
 
     ``reviewer`` may have ``attempts`` (>= 1) failed turns, a fallback
     one: a stand-in may live on expensive API credits. When no account
-    is left the last ``ProviderTurnFailed`` is raised, or, when
+    is left the last ``ProviderTurnFailed`` is raised, without one the
+    first ``LoginFailed``, or, when
     allowance is what keeps the next account from running, a
     ``QuotaExhausted`` due first among those met. Any other failure of
     a fallback is raised as ``ProviderTurnFailed``, which exits the
@@ -1338,7 +1344,7 @@ def review_with_turn_retries(
     --llm-max-attempts loop from invoking it again."""
     failed: list[tuple[int, Outcome]] = []
     held: list[QuotaExhausted] = []
-    failure: ProviderTurnFailed | None = None
+    failure: ProviderTurnFailed | LoginFailed | None = None
     while True:
         chosen = _choose_account(reviewer, reviewer.fallbacks, attempts, failed, held)
         if chosen is None:
@@ -1349,10 +1355,15 @@ def review_with_turn_retries(
         try:
             return call(on_account, ctx)
         except QuotaExhausted as exc:
+            error = exc
             held.append(exc)
             outcome = Outcome.ALLOWANCE_EXHAUSTED
+        except LoginFailed as exc:
+            error = exc
+            failure = failure or exc
+            outcome = Outcome.LOGIN_FAILED
         except ProviderTurnFailed as exc:
-            failure = exc
+            error = failure = exc
             outcome = (Outcome.CYBER_FLAGGED if isinstance(exc, ProviderContentFlagged)
                        else Outcome.TURN_FAILED)
         except Exception as exc:
@@ -1362,8 +1373,7 @@ def review_with_turn_retries(
                 f"fallback {on_account.name} failed: {exc}") from exc
         failed.append((index, outcome))
         logger.warning("%s: %s (%s); attempt %d of the stage failed", on_account.name,
-                       outcome.name, held[-1] if outcome == Outcome.ALLOWANCE_EXHAUSTED
-                       else failure, len(failed))
+                       outcome.name, error, len(failed))
 
 
 REVIEWER_PROGRESS_STATES = ("pending", "running", "done", "failed")

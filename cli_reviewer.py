@@ -63,7 +63,7 @@ from cli_container import CliContainer, CliShellRelay, persist_refreshed_auth
 import concurrency
 from common import JsonObject, dump_response_debug_artifacts
 from llm_prompt import REVIEWER_ROLE, generate_llm_prompt
-from llm_review_api import (BadModelOutput, BranchCollectionFailed,
+from llm_review_api import (BadModelOutput, BranchCollectionFailed, LoginFailed,
                             ProviderTurnFailed, QuotaExhausted, ReviewContext,
                             Reviewer, RoleSpec, allowance_left, ensure_quota)
 from podman_host import ContainerInfraError, ShellHostSpec
@@ -90,7 +90,7 @@ _RELAY_PATH = _REPO_DIR / "containers" / "relay.py"
 MCP_TOOL_TIMEOUT_S = 86_400
 
 
-class CliAuthFailed(RuntimeError):
+class CliAuthFailed(LoginFailed):
     """The CLI rejected the stored credentials; only a human login can
     restore service, so do not retry."""
 

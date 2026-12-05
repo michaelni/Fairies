@@ -50,7 +50,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from account_fallback import Outcome  # noqa: E402
 from llm_prompt import COMBINER_ROLE, REVIEWER_ROLE  # noqa: E402
-from llm_review_api import (REVIEWER_PROGRESS_STATES, Review,  # noqa: E402
+from llm_review_api import (REVIEWER_PROGRESS_STATES, LoginFailed, Review,  # noqa: E402
                             ReviewContext, Reviewer,
                             ProviderContentFlagged, ProviderTurnFailed,
                             QuotaExhausted, allowance_left, quota_exhausted,
@@ -107,12 +107,14 @@ class _FakeReviewer(Reviewer):
 
 
 class _FailingReviewer(Reviewer):
-    def __init__(self, name: str, error: str | None = None) -> None:
+    def __init__(self, name: str, error: str | None = None,
+                 exc_type: type[RuntimeError] = RuntimeError) -> None:
         self.name = name
         self.error = error or f"{name}: simulated provider failure"
+        self.exc_type = exc_type
 
     def run(self, ctx: ReviewContext) -> dict[str, object]:
-        raise RuntimeError(self.error)
+        raise self.exc_type(self.error)
 
 
 class _HeldReviewer(Reviewer):
@@ -972,6 +974,23 @@ class TurnRetryFallbackTests(unittest.TestCase):
                          "^codex:sol\\+second: quota exhausted; BACKOFF, no provider "
                          "call: codex:sol is held .*plan usage limit reached$")
         self.assertEqual(0, primary.calls)
+
+    def test_a_failed_login_runs_on_the_reviewers_next_account(self) -> None:
+        primary = _HeldReviewer("codex:sol", 2000.0)
+        third = _FlaggedReviewer("openai:sol", self.DRAFT, fail_times=0)
+        primary.alternates = (
+            _FailingReviewer("codex:sol+second", exc_type=LoginFailed), third)
+        with self.assertLogs("llm_review_api", level="WARNING"):
+            out = review_with_turn_retries(primary, _ctx(), attempts=4)
+        self.assertIs(out, self.DRAFT)
+        self.assertEqual(1, third.calls)
+
+    def test_no_account_logged_in_raises_the_first_failed_login(self) -> None:
+        primary = _FailingReviewer("codex:sol", exc_type=LoginFailed)
+        primary.alternates = (_FailingReviewer("codex:sol+second", exc_type=LoginFailed),)
+        with self.assertRaisesRegex(LoginFailed, "^codex:sol: "), \
+                self.assertLogs("llm_review_api", level="WARNING"):
+            review_with_turn_retries(primary, _ctx(), attempts=4)
 
     def test_a_failure_of_another_account_of_the_reviewer_is_not_a_fallbacks(self) -> None:
         primary = _HeldReviewer("codex:sol", 2000.0)

@@ -43,7 +43,8 @@ remote-tracking ref of the PR's head branch;
 that it is pushed but fairy has not seen it; that fairy's scan has not
 seen the PR; or fairy's review of the head, as ok, or when it found
 moderate or major issues as FIX while the session works on them and as
-session stopped once it does not. The watcher's code is current when
+session stopped once it does not, or when it is not finished as
+requested, queued or running. The watcher's code is current when
 the watcher started from the commit this tool runs from, else old with
 the commit it started from, -dirty when that had uncommitted changes.
 The push refspec maps the local branch its watcher watches to the PR's
@@ -68,6 +69,7 @@ A tag is a word in the parentheses of the session name, as in
       #1238  5e6f7a8b    done           ok minor_issues_approve                current       quux:quux     /wt/quux
       #1236  3c4d5e6f    done           pushed, not yet seen by fairy          current       baz:baz       /wt/baz
       #1237  4d5e6f7a    done           no review of this head                 current       qux:qux       /wt/qux
+      #1241  8b9c0d1e    done           review running                         current       run:run       /wt/run
       #1239  6f7a8b9c    done           waiting for fairy's scan               current       new           /wt/new
 
     Sessions tagged watcher without a running watcher
@@ -103,7 +105,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import filedb  # noqa: E402
 from llm_review_api import ISSUE_CLASSIFICATIONS  # noqa: E402
-from watch_pr_review import COMMIT, head_branch, retag, send, tagged  # noqa: E402
+from watch_pr_review import COMMIT, head_branch, retag, send, tagged, tickets, unfinished_review  # noqa: E402
 
 STATUS_COLORS = {"blocked:": "\033[1;97;41m", "session": "\033[1;97;41m", "FIX": "\033[1;31m",
                  "push": "\033[33m", "local": "\033[33m", "ok": "\033[32m"}
@@ -237,7 +239,9 @@ def main() -> None:
                                  f"refs/remotes/*/{head}"], capture_output=True, text=True).stdout
         checkout = subprocess.run(["git", "-C", watcher["worktree"], "for-each-ref", "--format=%(worktreepath)",
                                    "refs/heads/" + branch], capture_output=True, text=True).stdout.strip()
-        review = head_review(filedb.Db(Path(watcher["db_root"])), str(watcher["pr"]), pr.get("head_sha"))
+        db = filedb.Db(Path(watcher["db_root"]))
+        review = head_review(db, str(watcher["pr"]), pr.get("head_sha"))
+        unfinished = unfinished_review(db, str(watcher["pr"]), tickets(db, str(watcher["pr"])), pr.get("head_sha"))
         verdict = ((review or {}).get("review") or {}).get("classification")
         if pr.get("state") == "open":
             watching.append((
@@ -249,6 +253,7 @@ def main() -> None:
                 else f"ok {verdict}" if review and verdict not in ISSUE_CLASSIFICATIONS
                 else f"FIX {verdict}" if review and watcher["session"] in working
                 else f"session stopped, {verdict} unfixed" if review
+                else f"review {unfinished}" if unfinished
                 else "no review of this head", watcher["code"], f"{'+' if force else ''}{branch}:{head}",
                 watcher["worktree"]))
     attached = {watcher["session"]: watcher["pr"] for watcher in running}

@@ -92,7 +92,7 @@ class WatcherStatusTests(unittest.TestCase):
             registry = Path(tmp) / "watchers"
             (registry / "log").mkdir(parents=True)
             for number, state in ((1, "open"), (2, "open"), (3, "merged"), (4, "open"), (5, "open"), (7, "open"),
-                                  (8, "open"), (9, "open")):
+                                  (8, "open"), (9, "open"), (10, "open"), (11, "open"), (12, "open"), (13, "open")):
                 db.push(filedb.ITEM_STATE, "pr", str(number), {
                     "state": state, "head_sha": pushed,
                     "html_url": f"https://forge.example/pulls/{number}"})
@@ -104,10 +104,17 @@ class WatcherStatusTests(unittest.TestCase):
                                           "review": {"classification": "approve"}})
             db.push("reviewed", "pr", "7s1", {"llm_at": "2026-07-19T10:00:00+00:00", "expected_head_sha": pushed,
                                               "review": {"classification": "major_issues"}})
+            db.push("llm", "pr", "10s1", {"expected_head_sha": pushed})
+            db.push("queued", "pr", "11", {"expected_head_sha": pushed})
+            db.request_sample("pr", "12")
+            db.push("reviewed", "pr", "13", {"llm_at": "2026-07-19T10:00:00+00:00", "expected_head_sha": unpushed,
+                                             "review": {"classification": "approve"}})
             for number, branch, session in ((1, "pushed", "aaaaaaaa"), (2, "ahead", "bbbbbbbb"),
                                             (4, "gone", "dddddddd"), (5, "sent", "aaaaaaaa"),
                                             (7, "pushed", "mmmmmmmm"), (8, "elsewhere", "mmmmmmmm"),
-                                            (9, "rewritten", "mmmmmmmm")):
+                                            (9, "rewritten", "mmmmmmmm"), (10, "pushed", "aaaaaaaa"),
+                                            (11, "pushed", "aaaaaaaa"), (12, "pushed", "aaaaaaaa"),
+                                            (13, "pushed", "aaaaaaaa")):
                 (registry / f"{number}~{branch}~{session}-full").write_text(json.dumps(
                     {"pr": number, "branch": branch, "worktree": str(repo), "session": f"{session}-full",
                      "db_root": str(db.root),
@@ -152,6 +159,10 @@ class WatcherStatusTests(unittest.TestCase):
                 ["Watched PRs"],
                 ["PR", "session id", "session state", "PR review state", "watcher code", "push refspec",
                  "worktree"],
+                ["#10", "aaaaaaaa", "idle", "review running", "old", "pushed:pushed", str(repo)],
+                ["#11", "aaaaaaaa", "idle", "review queued", "old", "pushed:pushed", str(repo)],
+                ["#12", "aaaaaaaa", "idle", "review requested", "old", "pushed:pushed", str(repo)],
+                ["#13", "aaaaaaaa", "idle", "no review of this head", "old", "pushed:pushed", str(repo)],
                 ["#1", "aaaaaaaa", "idle", "session stopped, moderate_issues unfixed", "current",
                  "pushed:pushed", str(repo)],
                 ["#2", "bbbbbbbb", "busy", f"push {pushed[:12]}...{unpushed[:12]}", "old 30a71c6c",

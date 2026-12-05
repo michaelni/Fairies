@@ -195,6 +195,17 @@ def gate_verdict(state: str, ticket: dict) -> tuple[str | None, str | None]:
     return ticket.get("gate_reason"), ticket.get("gate_updated_at")
 
 
+def unfinished_review(db: filedb.Db, number: str, pr_tickets: list[tuple[str, str, dict]], tip: str) -> str | None:
+    """How far a review of the PR at ``tip`` that fairy has yet to
+    finish has come: requested, queued or running.
+    ``pr_tickets`` are the PR's ``tickets()``."""
+    if any(kind == "pr" and filedb.forge_number(token) == int(number)
+           for kind, token in db.list_state("requests")):
+        return "requested"
+    states = {state for _, state, ticket in pr_tickets if ticket.get("expected_head_sha") == tip}
+    return "running" if "llm" in states else "queued" if "queued" in states else None
+
+
 def needs_review(db: filedb.Db, number: str, snapshot: dict, tip: str, pushed: Callable[[], bool]) -> bool:
     """Whether fairy is to be asked for a review of the local branch
     tip ``tip``: no review of it is requested, queued or finished, and
@@ -202,10 +213,8 @@ def needs_review(db: filedb.Db, number: str, snapshot: dict, tip: str, pushed: C
     the current snapshot, skipped the base ticket for recent activity
     or passed it while it stays in reviewed."""
     pr_tickets = tickets(db, number)
-    if any(kind == "pr" and filedb.forge_number(token) == int(number)
-           for kind, token in db.list_state("requests")) \
-            or any(ticket.get("expected_head_sha") == tip and (state in ("queued", "llm") or ticket.get("llm_at"))
-                   for _, state, ticket in pr_tickets):
+    if unfinished_review(db, number, pr_tickets, tip) \
+            or any(ticket.get("expected_head_sha") == tip and ticket.get("llm_at") for _, _, ticket in pr_tickets):
         return False
     updated_at = snapshot.get("updated_at")
     return pushed() or tip == snapshot.get("head_sha") and [

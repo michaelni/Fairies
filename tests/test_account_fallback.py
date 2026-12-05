@@ -46,6 +46,7 @@ from account_fallback import (Account, Attempt, Choice, Outcome,  # noqa: E402
 
 EXHAUSTED, CYBER, FAILED = (Outcome.ALLOWANCE_EXHAUSTED, Outcome.CYBER_FLAGGED,
                             Outcome.TURN_FAILED)
+LOGIN = Outcome.LOGIN_FAILED
 NOW = 1_000_000.0
 MINUTE, HOUR, WEEK = 60, 3600, 7 * 24 * 3600
 
@@ -136,6 +137,16 @@ class NextAccountTests(unittest.TestCase):
                          next_account(self._stage(), [(0, EXHAUSTED)], NOW))
         self.assertEqual(Choice(index=3),
                          next_account(self._stage(), [(0, EXHAUSTED), (1, EXHAUSTED)], NOW))
+
+    def test_a_failed_login_leaves_the_reviewers_next_account(self) -> None:
+        spent = (_use(0.0, resets_in=HOUR),)
+        self.assertEqual(Choice(index=1), next_account(self._stage(), [(0, LOGIN)], NOW))
+        self.assertEqual(Choice(index=3),
+                         next_account(self._stage(first=spent), [(1, LOGIN)], NOW))
+        self.assertEqual(Choice(index=None, held=(0,)),
+                         next_account(self._stage(first=spent)[:2], [(1, LOGIN)], NOW))
+        self.assertEqual(Choice(index=1),
+                         next_account(self._stage(), [(0, FAILED), (0, LOGIN)], NOW))
 
     def test_a_failed_turn_is_tried_again_until_the_attempts_are_spent(self) -> None:
         self.assertEqual(Choice(index=0), next_account(self._stage(), [(0, FAILED)] * 3, NOW))

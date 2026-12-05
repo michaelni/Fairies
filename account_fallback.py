@@ -51,6 +51,7 @@ class Outcome(IntEnum):
     ALLOWANCE_EXHAUSTED = 1
     CYBER_FLAGGED = 2
     TURN_FAILED = 3
+    LOGIN_FAILED = 4
 
 
 class Attempt(BaseModel):
@@ -131,7 +132,7 @@ def next_account(accounts: Sequence[Account],
 
     The stage starts on its own reviewer and moves forward only. A
     reviewer runs on the first of its accounts that is within its
-    allowance. Once all of them are held, or its turns failed
+    allowance and logged in. Once none is left, or its turns failed
     ``turn_attempts`` times, the next reviewer whose ``fallback_for``
     names the last turn failure stands in -- Outcome.ALLOWANCE_EXHAUSTED
     when no turn failed. A cyber flag does not wait for the other
@@ -142,7 +143,7 @@ def next_account(accounts: Sequence[Account],
               index of its account and its outcome
     """
     failed_turns = [(accounts[index].fallback, outcome) for index, outcome in attempts
-                    if outcome != Outcome.ALLOWANCE_EXHAUSTED]
+                    if outcome not in (Outcome.ALLOWANCE_EXHAUSTED, Outcome.LOGIN_FAILED)]
     current, failure = failed_turns[-1] if failed_turns else (0, Outcome.ALLOWANCE_EXHAUSTED)
     stand_ins = {account.fallback for account in accounts
                  if account.fallback > current and failure in account.fallback_for}
@@ -153,6 +154,8 @@ def next_account(accounts: Sequence[Account],
                     or failure == Outcome.CYBER_FLAGGED and stand_ins):
                 continue
         elif account.fallback not in stand_ins:
+            continue
+        if (index, Outcome.LOGIN_FAILED) in attempts:
             continue
         if ((index, Outcome.ALLOWANCE_EXHAUSTED) in attempts
                 or usable_at(account.log, account.allowance_limit) > now):

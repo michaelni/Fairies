@@ -61,8 +61,8 @@ from codex_reviewer import (
     resolve_web_search,
     summarize_codex_events,
 )
-from llm_review_api import (BadModelOutput, BranchCollectionFailed, QuotaExhausted,
-                            ProviderContentFlagged)
+from llm_review_api import (BadModelOutput, BranchCollectionFailed, LoginFailed,
+                            ProviderContentFlagged, QuotaExhausted)
 
 CODEX_HOST = podman_host.parse_shell_host("fairy@codexbox")
 
@@ -732,7 +732,20 @@ class CodexReviewerRunTests(unittest.TestCase):
 
     def test_missing_auth_is_error(self) -> None:
         home = tempfile.mkdtemp(prefix="codex-home-noauth-")  # no auth.json
-        with self.assertRaisesRegex(RuntimeError, "auth.json not found"):
+        with self.assertRaisesRegex(LoginFailed, "auth.json not found"):
+            self._run(reviewer=self._reviewer(codex_home=home))
+
+    def test_auth_set_aside_during_the_wait_for_the_slot_is_a_failed_login(self) -> None:
+        home = _codex_home_ready()
+
+        @contextlib.contextmanager
+        def slot_after_a_rejected_login(backend: str):
+            Path(home, "auth.json").rename(Path(home, "auth.json.invalid"))
+            yield
+
+        with mock.patch.object(cli_reviewer.concurrency, "slot",
+                               slot_after_a_rejected_login), \
+                self.assertRaisesRegex(LoginFailed, "auth.json not found"):
             self._run(reviewer=self._reviewer(codex_home=home))
 
     def test_invalid_effort_rejected(self) -> None:

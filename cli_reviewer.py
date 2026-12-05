@@ -294,6 +294,13 @@ class CliReviewer(Reviewer):
         after the run in ``container``."""
         return None, None
 
+    def _credential_missing(self) -> LoginFailed:
+        return LoginFailed(
+            f"{self.name}: {self.backend} credential "
+            f"{self.credential_local.name} not found at "
+            f"{self.credential_local} ({self.login_hint})"
+        )
+
     def _invalidate_credential(self, errors: str) -> CliAuthFailed:
         """Set the host credential aside as ``<name>.invalid`` and return
         the ``CliAuthFailed`` to raise."""
@@ -372,11 +379,7 @@ class CliReviewer(Reviewer):
         machine_labels = tuple(m.label for m in ctx.machines)
         try:
             if not self.credential_local.is_file():
-                raise RuntimeError(
-                    f"{self.name}: {self.backend} credential "
-                    f"{self.credential_local.name} not found at "
-                    f"{self.credential_local} ({self.login_hint})"
-                )
+                raise self._credential_missing()
             staged = self._stage(scratch, prompt, use_shell=use_shell,
                                  machine_labels=machine_labels)
 
@@ -399,7 +402,10 @@ class CliReviewer(Reviewer):
                 # Not before the wait for the slot: the pass that held it
                 # may have refreshed the credential.
                 credential = Path(scratch) / self.credential_local.name
-                shutil.copy2(self.credential_local, credential)
+                try:
+                    shutil.copy2(self.credential_local, credential)
+                except FileNotFoundError as exc:
+                    raise self._credential_missing() from exc
                 container.put_file(credential, self.credential_dir)
                 logger.info(
                     "%s start role=%s model=%s effort=%s shell=%s host=%s",
@@ -449,7 +455,7 @@ class CliReviewer(Reviewer):
                 logger.debug("%s %s verdict=%s", self.backend,
                              self.role.name, verdict)
             return result
-        except (CliAuthFailed, QuotaExhausted, ProviderTurnFailed):
+        except (LoginFailed, QuotaExhausted, ProviderTurnFailed):
             raise  # clean provider-side stop; the containers are not suspect
         except BadModelOutput:
             raise  # the CLI ran fine, only the final JSON was malformed

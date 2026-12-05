@@ -43,7 +43,8 @@ remote-tracking ref of the PR's head branch;
 that it is pushed but fairy has not seen it; that fairy's scan has not
 seen the PR; or fairy's review of the head, as ok, or when it found
 moderate or major issues as FIX while the session works on them and as
-session stopped once it does not, or when it is not finished as
+session stopped, with the headline of its last report, once it does
+not, or when it is not finished as
 requested, queued or running. The watcher's code is current when
 the watcher started from the commit this tool runs from, else old with
 the commit it started from, -dirty when that had uncommitted changes.
@@ -61,11 +62,11 @@ A tag is a word in the parentheses of the session name, as in
 "fix foo (watcher)" or "fix foo (PR merged)":
 
     Watched PRs
-      PR     session id  session state  PR review state                        watcher code  push refspec  worktree
+      PR     session id  session state  PR review state                        watcher code  push refspec  worktree  what the stopped session asks of you
       #1242  9c0d1e2f    done           blocked: co is checked out in /main    current       co:co         /wt/co
       #1234  1a2b3c4d    busy           push 0f9e8d7c6b5a...1a2b3c4d5e6f       current       +foo:ff-foo   /wt/foo
       #1235  2b3c4d5e    busy           FIX moderate_issues                    old 30a71c6c  bar:bar       /wt/bar
-      #1240  7a8b9c0d    done           session stopped, major_issues unfixed  current       zed:zed       /wt/zed
+      #1240  7a8b9c0d    done           session stopped, major_issues unfixed  current       zed:zed       /wt/zed   fix is on zed-v2, push it
       #1238  5e6f7a8b    done           ok minor_issues_approve                current       quux:quux     /wt/quux
       #1236  3c4d5e6f    done           pushed, not yet seen by fairy          current       baz:baz       /wt/baz
       #1237  4d5e6f7a    done           no review of this head                 current       qux:qux       /wt/qux
@@ -88,7 +89,8 @@ A tag is a word in the parentheses of the session name, as in
 
 The sessions are those of ``claude agents --json --all`` in every Claude
 Code configuration directory, $CLAUDE_CONFIG_DIR and each ~/.claude*
-holding a jobs directory, the pins their jobs/pins.json, and which PRs
+holding a jobs directory, the pins their jobs/pins.json, the reports
+their jobs/<id>/state.json, and which PRs
 a session watched comes from the registry's log/pr-<pr>.log files.
 """
 import argparse
@@ -149,6 +151,14 @@ def pins_of(config_dir: Path) -> set[str]:
         return set(json.loads((config_dir / "jobs" / "pins.json").read_text()))
     except FileNotFoundError:
         return set()
+
+
+def last_report(config_dir: Path, session: dict) -> str:
+    """The headline of the session's last report, empty without one."""
+    try:
+        return json.loads((config_dir / "jobs" / session["id"] / "state.json").read_text()).get("detail") or ""
+    except (OSError, ValueError, KeyError):
+        return ""
 
 
 def snapshot(db_root: str, pr: str) -> dict:
@@ -219,13 +229,14 @@ def main() -> None:
                 else session.get("state") or session.get("status") or "?" for _, session in sessions}
     working = {session["sessionId"] for _, session in sessions
                if session.get("status") == "busy" or session.get("state") in ("working", "blocked")}
+    reports = {session["sessionId"]: last_report(config_dir, session) for config_dir, session in sessions}
     watching, unwatched, unnamed, merged = [], [], [], []
     for watcher in running:
         if not watcher["db_root"]:
             watching.append((f"#{watcher['pr']}", watcher["session"][:8],
                              activity.get(watcher["session"], "no session"),
                              "waiting for fairy's scan", watcher["code"], watcher["branch"] or "",
-                             watcher["worktree"]))
+                             watcher["worktree"], ""))
             continue
         pr = snapshot(watcher["db_root"], str(watcher["pr"]))
         branch = watcher["branch"]
@@ -244,18 +255,21 @@ def main() -> None:
         unfinished = unfinished_review(db, str(watcher["pr"]), tickets(db, str(watcher["pr"])), pr.get("head_sha"))
         verdict = ((review or {}).get("review") or {}).get("classification")
         if pr.get("state") == "open":
-            watching.append((
-                f"#{watcher['pr']}", watcher["session"][:8], activity.get(watcher["session"], "no session"),
+            stopped = f"session stopped, {verdict} unfixed"
+            status = (
                 f"blocked: {branch} is checked out in {checkout}" if checkout not in ("", watcher["worktree"])
                 else "local branch missing" if not tip
                 else "pushed, not yet seen by fairy" if pushed and tip != pr.get("head_sha")
                 else f"push {pr.get('head_sha', '?')[:12]}...{tip[:12]}" if tip != pr.get("head_sha")
                 else f"ok {verdict}" if review and verdict not in ISSUE_CLASSIFICATIONS
                 else f"FIX {verdict}" if review and watcher["session"] in working
-                else f"session stopped, {verdict} unfixed" if review
+                else stopped if review
                 else f"review {unfinished}" if unfinished
-                else "no review of this head", watcher["code"], f"{'+' if force else ''}{branch}:{head}",
-                watcher["worktree"]))
+                else "no review of this head")
+            watching.append((
+                f"#{watcher['pr']}", watcher["session"][:8], activity.get(watcher["session"], "no session"),
+                status, watcher["code"], f"{'+' if force else ''}{branch}:{head}", watcher["worktree"],
+                reports.get(watcher["session"], "") if status == stopped else ""))
     attached = {watcher["session"]: watcher["pr"] for watcher in running}
     history = watched_prs(args.registry)
     for config_dir, session in sessions:
@@ -278,7 +292,7 @@ def main() -> None:
     print("\n".join(filter(None, (
         section("Watched PRs",
                 ("PR", "session id", "session state", "PR review state", "watcher code", "push refspec",
-                 "worktree"),
+                 "worktree", "what the stopped session asks of you"),
                 watching, color=sys.stdout.isatty() and not os.environ.get("NO_COLOR")),
         section("Sessions tagged watcher without a running watcher",
                 ("session id", "session state", "watched PRs", "session name"), unwatched),

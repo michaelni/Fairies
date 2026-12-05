@@ -144,7 +144,10 @@ class WatcherStatusTests(unittest.TestCase):
                 listeners[short].listen()
                 (config_dir / "sessions" / f"{pid}.json").write_text(json.dumps(
                     {"sessionId": f"{short}-full", "messagingSocketPath": str(Path(tmp) / f"{pid}.sock")}))
-            listing = json.dumps([{"sessionId": f"{short}-full", "name": name, "pid": RUNNING.get(short),
+            (config_dir / "jobs" / "aaaaaaaa").mkdir()
+            (config_dir / "jobs" / "aaaaaaaa" / "state.json").write_text(json.dumps({"detail": "fix parked"}))
+            listing = json.dumps([{"sessionId": f"{short}-full", "id": short, "name": name,
+                                   "pid": RUNNING.get(short),
                                    **({"status": doing} if doing in ("busy", "idle")
                                       else {"status": "idle", "state": doing})}
                                   for short, name, doing in SESSIONS])
@@ -158,13 +161,13 @@ class WatcherStatusTests(unittest.TestCase):
             self.assertEqual([re.split("  +", line.strip()) for line in out.splitlines()], [
                 ["Watched PRs"],
                 ["PR", "session id", "session state", "PR review state", "watcher code", "push refspec",
-                 "worktree"],
+                 "worktree", "what the stopped session asks of you"],
                 ["#10", "aaaaaaaa", "idle", "review running", "old", "pushed:pushed", str(repo)],
                 ["#11", "aaaaaaaa", "idle", "review queued", "old", "pushed:pushed", str(repo)],
                 ["#12", "aaaaaaaa", "idle", "review requested", "old", "pushed:pushed", str(repo)],
                 ["#13", "aaaaaaaa", "idle", "no review of this head", "old", "pushed:pushed", str(repo)],
                 ["#1", "aaaaaaaa", "idle", "session stopped, moderate_issues unfixed", "current",
-                 "pushed:pushed", str(repo)],
+                 "pushed:pushed", str(repo), "fix parked"],
                 ["#2", "bbbbbbbb", "busy", f"push {pushed[:12]}...{unpushed[:12]}", "old 30a71c6c",
                  "ahead:ff-ahead", str(repo)],
                 ["#4", "dddddddd", "idle", "local branch missing", "old", "gone:gone", str(repo)],

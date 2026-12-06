@@ -310,6 +310,14 @@ class CodexReviewer(CliReviewer):
         self.verbosity = verbosity
         self.reasoning_summary = reasoning_summary
 
+    def _catalog_model(self, catalog: JsonObject) -> JsonObject | None:
+        models = catalog.get("models")
+        return next(
+            (m for m in models
+             if isinstance(m, dict) and m.get("slug") == self.model),
+            None,
+        ) if isinstance(models, list) else None
+
     def _write_hardened_catalog(self, scratch: str) -> Path:
         """Write a host-hardened copy of codex's model catalog into scratch
         and return its path for ``-c model_catalog_json=``.
@@ -325,13 +333,7 @@ class CodexReviewer(CliReviewer):
                 "run codex without the view_image/apply_patch hardening "
                 "(refresh: tools/refresh_codex_catalog.sh)"
             )
-        models = catalog.get("models")
-        entry = next(
-            (m for m in models
-             if isinstance(m, dict) and m.get("slug") == self.model),
-            None,
-        ) if isinstance(models, list) else None
-        if entry is None:
+        if self._catalog_model(catalog) is None:
             raise RuntimeError(
                 f"{self.name}: model {self.model!r} absent from the codex "
                 "catalog; refusing to run codex without the "

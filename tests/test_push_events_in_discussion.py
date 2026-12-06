@@ -69,6 +69,8 @@ if str(REPO_ROOT) not in sys.path:
 
 import forge_gcli  # noqa: E402
 import forge_item  # noqa: E402
+import llm_prompt  # noqa: E402
+from prompt_budget import CUT_MARK  # noqa: E402
 
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "forgejo_pr_timeline"
 
@@ -377,6 +379,22 @@ class CrossReferenceProjectionTests(unittest.TestCase):
             "created_at": "2026-09-24T19:12:29Z",
             "sha": "48e0046c0a0688b330b374d40333a2615dd68ddf",
             "body": "zawiza cuhulugo"})
+
+    def test_the_prompt_cuts_the_longest_mentioned_text_to_the_limit(self) -> None:
+        timeline = _load_timeline("ffmpeg_issue_22956_ref_timeline.json")
+        disc = forge_item.build_llm_discussion([], [], [], timeline)
+        disc[1]["body"] *= 5000
+        disc[2]["body"] *= 300
+        disc.append({"kind": "comment", "body": "x" * 20000})
+        request = {"discussion": disc}
+        for text in (llm_prompt.make_issue_user_text(request),
+                     llm_prompt.make_triage_user_text(request, False)):
+            shown = json.loads(text.split(" discussion:\n")[1])
+            self.assertEqual(shown[:1] + shown[2:], disc[:1] + disc[2:])
+            self.assertEqual(
+                len(shown[1]["body"]),
+                llm_prompt.REFERENCED_TEXT_MAX_BYTES - len(disc[2]["body"]))
+            self.assertIn(CUT_MARK, shown[1]["body"])
 
 
 class TypedEventTests(unittest.TestCase):

@@ -288,6 +288,16 @@ class GrokReviewerRunTests(unittest.TestCase):
         self.assertIn('"patch_truncated_by_wrapper": true', prompt)
         self.assertEqual("patch " * 5000, ctx.patch_text)
 
+    def test_a_prompt_above_the_limit_without_its_inputs_is_cut_to_it(self) -> None:
+        with mock.patch.object(GrokReviewer, "max_prompt_bytes", 2000):
+            self._run()
+        prompt = self.container.system_prompt()
+        self.assertLessEqual(len(prompt.encode()), 2000)
+        self.assertGreater(len(prompt.encode()), 1900)
+        self.assertIn(CUT_MARK, prompt)
+        self.assertNotIn("the patch", prompt)
+        self.assertTrue(prompt.endswith("no surrounding text."))
+
     def test_no_template_delimiter_of_the_pr_text_is_left_in_the_body(self) -> None:
         patch = "run: ${{ secrets.TOKEN }} ${% raw %} ${# x #} ${VAR} $${ {{ y }} %}"
         self._run(ctx=make_ctx(patch_text=patch))

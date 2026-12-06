@@ -67,6 +67,7 @@ from llm_review_api import (BadModelOutput, BranchCollectionFailed, LoginFailed,
                             ProviderTurnFailed, QuotaExhausted, ReviewContext,
                             Reviewer, RoleSpec, allowance_left, ensure_quota)
 from podman_host import ContainerInfraError, ShellHostSpec
+from prompt_budget import fit_strings
 import shell_tool
 
 __all__ = [
@@ -156,7 +157,7 @@ class CliReviewer(Reviewer):
         part
     ``max_prompt_bytes``
         the most prompt the CLI is given; the context's inputs are cut
-        to fit
+        to fit, then the prompt itself
     ``login_hint``
         how a human restores a rejected credential
     ``credential_issued``
@@ -365,7 +366,9 @@ class CliReviewer(Reviewer):
         prompt = self._build_prompt(ctx, use_shell)
         excess_bytes = len(prompt.encode(errors="replace")) - self.max_prompt_bytes
         if excess_bytes > 0:
-            prompt = self._build_prompt(ctx.with_inputs_cut(excess_bytes), use_shell)
+            prompt = fit_strings(
+                self._build_prompt(ctx.with_inputs_cut(excess_bytes), use_shell),
+                self.max_prompt_bytes)
             logger.info(
                 "%s prompt exceeded its %d bytes by %d, inputs cut to a prompt of %d",
                 self.backend, self.max_prompt_bytes, excess_bytes,

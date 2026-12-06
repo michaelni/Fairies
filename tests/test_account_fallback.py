@@ -87,9 +87,10 @@ class UsableAtTests(unittest.TestCase):
 
     def test_without_a_reset_the_hold_doubles_per_use_over_the_limit(self) -> None:
         for uses, hold in ((1, 15 * MINUTE), (2, 30 * MINUTE), (5, 4 * HOUR),
-                           (40, WEEK)):
+                           (40, 12 * HOUR)):
             with self.subTest(uses=uses):
                 self.assertEqual(NOW + hold, usable_at((_use(0.0),) * uses, 1.0))
+        self.assertEqual(NOW + WEEK, usable_at((_use(0.07),) * 40, 0.9))
 
     def test_a_use_within_the_limit_ends_the_doubling(self) -> None:
         self.assertEqual(NOW + 15 * MINUTE,

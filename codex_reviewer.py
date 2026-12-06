@@ -288,6 +288,7 @@ class CodexReviewer(CliReviewer):
     credential_issued = staticmethod(lambda auth: auth["last_refresh"])
     login_hint = "run `codex login` for the deployment's CODEX_HOME"
     # more than 1,048,576 input chars per turn was observed to be rejected by codex
+    max_prompt_bytes = 1_048_576
     max_patch_bytes = 300_000
     max_bundle_bytes = 450_000
 

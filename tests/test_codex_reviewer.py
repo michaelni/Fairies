@@ -31,6 +31,7 @@ CodexReviewer: command construction, event parsing, run() behavior."""
 
 import argparse
 import contextlib
+import dataclasses
 import json
 import os
 import subprocess
@@ -61,6 +62,7 @@ from codex_reviewer import (
     resolve_web_search,
     summarize_codex_events,
 )
+from llm_prompt import REVIEWER_ROLE
 from llm_review_api import (BadModelOutput, BranchCollectionFailed, LoginFailed,
                             ProviderContentFlagged, QuotaExhausted)
 
@@ -269,6 +271,18 @@ class CodexReviewerRunTests(unittest.TestCase):
         self.assertEqual("approve", result["classification"])
         self.assertIn("the patch", self.container.input_text)
         self.assertIn("Review the following PR.", self.container.input_text)
+
+    def test_a_discussion_above_the_prompt_limit_is_cut_to_it(self) -> None:
+        ctx = make_ctx(request={"pull_request": {"number": 7},
+                                "discussion": [{"body": "comment " * 200_000}]})
+        self._run(ctx=ctx, reviewer=CodexReviewer(
+            "gpt-5.6-sol", name="codex:gpt-5.6-sol", host=CODEX_HOST,
+            home=_codex_home_ready(),
+            role=dataclasses.replace(REVIEWER_ROLE, validate=dict)))
+        prompt_bytes = len(self.container.input_text.encode())
+        self.assertLessEqual(prompt_bytes, CodexReviewer.max_prompt_bytes)
+        self.assertGreater(prompt_bytes, CodexReviewer.max_prompt_bytes - 100)
+        self.assertIn("the patch", self.container.input_text)
 
     # a production codex run with a dummy thread_id
     _REAL_EVENTS = (

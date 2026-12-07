@@ -73,7 +73,7 @@ from llm_review_api import (
     validate_vet_result,
 )
 from podman_host import ShellHostSpec
-from prompt_budget import fit_strings, string_bytes
+from prompt_budget import cut_around, fit_strings, string_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -261,9 +261,12 @@ TRIAGE_LABEL_DEFINITIONS: dict[str, str] = {
 }
 
 
-def _referenced_text_fitted(discussion: list[JsonObject]) -> list[JsonObject]:
+def _referenced_text_fitted(discussion: list[JsonObject], number: object) -> list[JsonObject]:
     """``discussion`` with the texts its mentions carry over from other
-    places cut to ``REFERENCED_TEXT_MAX_BYTES`` UTF-8 bytes in total."""
+    places cut to ``REFERENCED_TEXT_MAX_BYTES`` UTF-8 bytes in total. A cut
+    text keeps what surrounds its first ``#``, ``!`` or ``/`` followed by
+    the item's ``number``, or its head and tail when it has none."""
+    names_item = re.compile(rf"[#!/]{re.escape(str(number))}(?!\d)")
     mentions = [i for i, entry in enumerate(discussion)
                 if entry.get("kind") in ("mentioned_in_comment", "mentioned_in_commit")]
     referenced = [discussion[i]["body"] for i in mentions]
@@ -271,6 +274,8 @@ def _referenced_text_fitted(discussion: list[JsonObject]) -> list[JsonObject]:
                  string_bytes(referenced), len(mentions), REFERENCED_TEXT_MAX_BYTES)
     fitted = list(discussion)
     for i, body in zip(mentions, fit_strings(referenced, REFERENCED_TEXT_MAX_BYTES)):
+        if body != discussion[i]["body"] and (named := names_item.search(discussion[i]["body"])):
+            body = cut_around(discussion[i]["body"], named.start(), string_bytes(body))
         fitted[i] = {**discussion[i], "body": body}
     return fitted
 
@@ -292,7 +297,7 @@ def _pr_user_text(
     discussion = request.get("discussion")
     if not isinstance(discussion, list):
         discussion = []
-    discussion = _referenced_text_fitted(discussion)
+    discussion = _referenced_text_fitted(discussion, pr.get("number"))
     reviewer_username = request.get("reviewer_username")
     if not isinstance(reviewer_username, str):
         reviewer_username = ""
@@ -371,7 +376,7 @@ def make_issue_user_text(request: JsonObject, *, lead: str = "Analyze this issue
     discussion = request.get("discussion")
     if not isinstance(discussion, list):
         discussion = []
-    discussion = _referenced_text_fitted(discussion)
+    discussion = _referenced_text_fitted(discussion, issue.get("number"))
     reviewer_username = request.get("reviewer_username")
     if not isinstance(reviewer_username, str):
         reviewer_username = ""

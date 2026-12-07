@@ -37,7 +37,7 @@ from __future__ import annotations
 
 from common import JsonValue
 
-__all__ = ["CUT_MARK", "fit_strings", "string_bytes"]
+__all__ = ["CUT_MARK", "cut_around", "fit_strings", "string_bytes"]
 
 CUT_MARK = " [... cut to fit the prompt ...] "
 
@@ -52,6 +52,22 @@ def string_bytes(value: JsonValue) -> int:
         case list():
             return sum(map(string_bytes, value))
     return 0
+
+
+def cut_around(text: str, middle: int, max_bytes: int) -> str:
+    """``text`` cut to ``max_bytes`` UTF-8 bytes around its character
+    ``middle``, with ``CUT_MARK`` where an end was cut off, or nothing
+    when even the marks do not fit."""
+    raw = text.encode(errors="replace")
+    if len(raw) <= max_bytes:
+        return text
+    kept = max_bytes - 2 * len(CUT_MARK)
+    if kept < 0:
+        return ""
+    start = len(text[:middle].encode(errors="replace")) - kept // 2
+    start = max(0, min(start, len(raw) - kept))
+    return (CUT_MARK * (start > 0) + raw[start:start + kept].decode(errors="ignore")
+            + CUT_MARK * (start + kept < len(raw)))
 
 
 def fit_strings(value: JsonValue, max_bytes: int) -> JsonValue:

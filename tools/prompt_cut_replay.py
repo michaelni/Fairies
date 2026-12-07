@@ -73,7 +73,10 @@ def _serialized(value: object) -> str:
 
 def _mention_fitted(request: JsonObject) -> list[JsonObject]:
     item = request.get("pull_request") or request.get("issue") or {}
-    return llm_prompt._referenced_text_fitted(request.get("discussion") or [], item.get("number"))
+    reviewer_username = request.get("reviewer_username")
+    return llm_prompt._referenced_text_fitted(
+        request.get("discussion") or [], item.get("number"),
+        reviewer_username if isinstance(reviewer_username, str) else "")
 
 
 def _ordered_as(value: JsonValue, shown: JsonValue) -> JsonValue:

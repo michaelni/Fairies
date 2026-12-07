@@ -261,25 +261,35 @@ TRIAGE_LABEL_DEFINITIONS: dict[str, str] = {
 }
 
 
-def _referenced_text_fitted(discussion: list[JsonObject], number: object) -> list[JsonObject]:
+def _referenced_text_fitted(discussion: list[JsonObject], number: object,
+                            reviewer_username: str) -> list[JsonObject]:
     """``discussion`` with the texts its mentions carry over from other
-    places cut to ``REFERENCED_TEXT_MAX_BYTES`` UTF-8 bytes in total. A cut
-    text keeps what surrounds its first ``#``, ``!`` or ``/`` followed by
-    the item's ``number`` outside of HTML comments, or its head and tail
-    when it has none."""
+    places cut to ``REFERENCED_TEXT_MAX_BYTES`` UTF-8 bytes in total.
+
+    The texts of ``reviewer_username`` get what those of others leave.
+    A cut text keeps what surrounds its first ``#``, ``!`` or ``/``
+    followed by the item's ``number`` outside of HTML comments, or its
+    head and tail when it has none.
+    """
     names_item = re.compile(rf"[#!/]{re.escape(str(number))}(?!\d)")
     mentions = [i for i, entry in enumerate(discussion)
                 if entry.get("kind") in ("mentioned_in_comment", "mentioned_in_commit")]
-    referenced = [discussion[i]["body"] for i in mentions]
     logger.debug("referenced text in the discussion: %d bytes in %d mentions, limit %d",
-                 string_bytes(referenced), len(mentions), REFERENCED_TEXT_MAX_BYTES)
+                 string_bytes([discussion[i]["body"] for i in mentions]), len(mentions),
+                 REFERENCED_TEXT_MAX_BYTES)
     fitted = list(discussion)
-    for i, body in zip(mentions, fit_strings(referenced, REFERENCED_TEXT_MAX_BYTES)):
-        if body != discussion[i]["body"] and (named := names_item.search(re.sub(
-                r"<!--.*?-->", lambda comment: " " * len(comment.group()),
-                discussion[i]["body"], flags=re.DOTALL))):
-            body = cut_around(discussion[i]["body"], named.start(), string_bytes(body))
-        fitted[i] = {**discussion[i], "body": body}
+    bytes_left = REFERENCED_TEXT_MAX_BYTES
+    for by_reviewer in (False, True):
+        authored = [i for i in mentions
+                    if (discussion[i].get("author") == reviewer_username) == by_reviewer]
+        for i, body in zip(authored, fit_strings([discussion[i]["body"] for i in authored],
+                                                 bytes_left)):
+            if body != discussion[i]["body"] and (named := names_item.search(re.sub(
+                    r"<!--.*?-->", lambda comment: " " * len(comment.group()),
+                    discussion[i]["body"], flags=re.DOTALL))):
+                body = cut_around(discussion[i]["body"], named.start(), string_bytes(body))
+            fitted[i] = {**discussion[i], "body": body}
+            bytes_left -= string_bytes(body)
     return fitted
 
 
@@ -300,10 +310,10 @@ def _pr_user_text(
     discussion = request.get("discussion")
     if not isinstance(discussion, list):
         discussion = []
-    discussion = _referenced_text_fitted(discussion, pr.get("number"))
     reviewer_username = request.get("reviewer_username")
     if not isinstance(reviewer_username, str):
         reviewer_username = ""
+    discussion = _referenced_text_fitted(discussion, pr.get("number"), reviewer_username)
     labels = pr.get("labels")
     info = {
         "number": pr.get("number"),
@@ -379,10 +389,10 @@ def make_issue_user_text(request: JsonObject, *, lead: str = "Analyze this issue
     discussion = request.get("discussion")
     if not isinstance(discussion, list):
         discussion = []
-    discussion = _referenced_text_fitted(discussion, issue.get("number"))
     reviewer_username = request.get("reviewer_username")
     if not isinstance(reviewer_username, str):
         reviewer_username = ""
+    discussion = _referenced_text_fitted(discussion, issue.get("number"), reviewer_username)
     info = {
         "number": issue.get("number"),
         "title": issue.get("title"),

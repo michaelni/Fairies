@@ -397,6 +397,18 @@ class CrossReferenceProjectionTests(unittest.TestCase):
                 llm_prompt.REFERENCED_TEXT_MAX_BYTES - len(disc[2]["body"]))
             self.assertIn(CUT_MARK, shown[1]["body"])
 
+    def test_mentions_by_the_reviewer_get_what_those_by_others_leave(self) -> None:
+        timeline = _load_timeline("ffmpeg_issue_22956_ref_timeline.json")
+        disc = forge_item.build_llm_discussion([], [], [], timeline)
+        disc[1] = {**disc[1], "author": "fairy", "body": "own " * 5000}
+        disc[2]["body"] = "other " * 1500
+        request = {"discussion": disc, "reviewer_username": "fairy"}
+        for text in (llm_prompt.make_issue_user_text(request),
+                     llm_prompt.make_triage_user_text(request, False)):
+            shown = json.loads(text.split(" discussion:\n")[1])
+            self.assertEqual(disc[2], shown[2])
+            self.assertEqual(llm_prompt.REFERENCED_TEXT_MAX_BYTES - 9000, len(shown[1]["body"]))
+
     def test_a_cut_mention_keeps_the_text_around_the_item_it_names(self) -> None:
         timeline = _load_timeline("ffmpeg_issue_22956_ref_timeline.json")
         disc = forge_item.build_llm_discussion([], [], [], timeline)

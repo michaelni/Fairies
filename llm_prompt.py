@@ -265,7 +265,8 @@ def _referenced_text_fitted(discussion: list[JsonObject], number: object) -> lis
     """``discussion`` with the texts its mentions carry over from other
     places cut to ``REFERENCED_TEXT_MAX_BYTES`` UTF-8 bytes in total. A cut
     text keeps what surrounds its first ``#``, ``!`` or ``/`` followed by
-    the item's ``number``, or its head and tail when it has none."""
+    the item's ``number`` outside of HTML comments, or its head and tail
+    when it has none."""
     names_item = re.compile(rf"[#!/]{re.escape(str(number))}(?!\d)")
     mentions = [i for i, entry in enumerate(discussion)
                 if entry.get("kind") in ("mentioned_in_comment", "mentioned_in_commit")]
@@ -274,7 +275,9 @@ def _referenced_text_fitted(discussion: list[JsonObject], number: object) -> lis
                  string_bytes(referenced), len(mentions), REFERENCED_TEXT_MAX_BYTES)
     fitted = list(discussion)
     for i, body in zip(mentions, fit_strings(referenced, REFERENCED_TEXT_MAX_BYTES)):
-        if body != discussion[i]["body"] and (named := names_item.search(discussion[i]["body"])):
+        if body != discussion[i]["body"] and (named := names_item.search(re.sub(
+                r"<!--.*?-->", lambda comment: " " * len(comment.group()),
+                discussion[i]["body"], flags=re.DOTALL))):
             body = cut_around(discussion[i]["body"], named.start(), string_bytes(body))
         fitted[i] = {**discussion[i], "body": body}
     return fitted

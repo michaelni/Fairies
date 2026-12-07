@@ -400,7 +400,8 @@ class CrossReferenceProjectionTests(unittest.TestCase):
     def test_a_cut_mention_keeps_the_text_around_the_item_it_names(self) -> None:
         timeline = _load_timeline("ffmpeg_issue_22956_ref_timeline.json")
         disc = forge_item.build_llm_discussion([], [], [], timeline)
-        disc[1]["body"] = "a" * 20000 + " as in #229567 and #22956, " + "b" * 20000
+        disc[1]["body"] = ("<!-- #22956\nhidden -->" + "a" * 20000
+                           + " as in #229567 and #22956, " + "b" * 20000)
         disc[2]["body"] = "/22956 " + "c" * 20000
         for text in (
                 llm_prompt.make_issue_user_text({"discussion": disc, "issue": {"number": 22956}}),

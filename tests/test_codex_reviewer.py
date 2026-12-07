@@ -44,13 +44,17 @@ import calendar
 import sys
 import time
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 
 import account_log
 import cli_reviewer
 import codex_reviewer
+import llm_prompt
 import llm_review_api
+import prompt_cut_replay
 import concurrency
 import podman_host
+import pr_review_wrapper as wrapper
 import review_pipeline
 from test_cli_container import MACHINES, ROLE, FakeCliContainer, make_ctx
 from test_account_log import isolate
@@ -283,6 +287,37 @@ class CodexReviewerRunTests(unittest.TestCase):
         self.assertLessEqual(prompt_bytes, CodexReviewer.max_prompt_bytes)
         self.assertGreater(prompt_bytes, CodexReviewer.max_prompt_bytes - 100)
         self.assertIn("the patch", self.container.input_text)
+
+    def test_the_replay_of_a_stored_prompt_is_the_prompt_a_limited_reviewer_sends(self) -> None:
+        request = {
+            "pull_request": {"number": 7},
+            "discussion": [
+                {"kind": "comment", "body": "old " * 5000},
+                {"kind": "mentioned_in_comment",
+                 "body": "elsewhere " * 3000 + "as in #7 " + "later " * 2000},
+                {"kind": "comment", "body": "newest comment"}],
+            "ci_triage": {"failure_contexts": [{"log_tail": "log " * 5000}]},
+            "patch": "+patch ä\n" * 4000}
+        notes = ["stopped before g.c: source bundle size limit reached"]
+        for source_notes, last in ((notes, "===== NOTES =====\n" + notes[0] + "\n"), ([], "")):
+            ctx = make_ctx(
+                request=request, patch_text=wrapper.build_patch_bundle(request["patch"], 30_001)[0],
+                patch_truncated=True, source_files=["f.c"], source_notes=source_notes,
+                source_bundle="Repository: r\nChanged files: 1\n\n===== BEGIN FILE: f.c =====\n"
+                + "source\n\n\n" * 5000 + "===== END FILE: f.c =====\n\n" + last)
+            reviewer = CodexReviewer(
+                "gpt-5.6-sol", name="codex:gpt-5.6-sol", host=CODEX_HOST,
+                home=_codex_home_ready(), role=dataclasses.replace(REVIEWER_ROLE, validate=dict))
+            with mock.patch.object(llm_prompt, "REFERENCED_TEXT_MAX_BYTES", sys.maxsize):
+                stored = reviewer._build_prompt(ctx, True)
+            for cut_bytes in (-1, 1000, 60_000, 150_000, len(stored.encode()) - 3000):
+                with self.subTest(source_notes=source_notes, cut_bytes=cut_bytes):
+                    limit = len(stored.encode()) - cut_bytes
+                    with mock.patch.object(CodexReviewer, "max_prompt_bytes", limit):
+                        self._run(ctx=ctx, reviewer=reviewer)
+                    replayed, sizes = prompt_cut_replay.replay(stored, request, limit)
+                    self.assertEqual(self.container.input_text, replayed)
+                    self.assertEqual(f"{len(stored.encode())}>{len(replayed.encode())}", sizes[0])
 
     # a production codex run with a dummy thread_id
     _REAL_EVENTS = (

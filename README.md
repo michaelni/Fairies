@@ -384,6 +384,9 @@ Several accounts are written as one model spec, `A|B`, e.g.
 first that has not used its `allowance-limit` share (default 1) of its
 usage allowance.
 
+`:peak-hours=6-10/mon-fri` skips a reviewer in those hours (UTC, days
+optional).
+
 A run with a `grok:` reviewer gives every reviewer at most 150 KB of patch
 and 150 KB of source inline.
 

@@ -363,7 +363,7 @@ class EngageLabelOwnershipTests(unittest.TestCase):
             {"route": "engage", "reason": "r", "label_changes": []},
             review_pr_stub=held)
         self.assertEqual(EXIT_REVIEW_HELD, exit_code)
-        self.assertEqual({"error": "every account's quota is exhausted: "
+        self.assertEqual({"error": "every account is held: "
                                    "all reviewers failed: codex:gpt: usage limit",
                           "due_at": 1791646674.0}, json.loads(out))
 

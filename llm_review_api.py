@@ -61,7 +61,8 @@ from pathlib import Path
 from typing import TypeVar
 
 import account_log
-from account_fallback import Account, Attempt, Outcome, next_account, usable_at
+from account_fallback import (Account, Attempt, Outcome, PeakHours, next_account,
+                              usable_at)
 from anthropic_common import ANTHROPIC_API_URL
 from common import JsonObject
 import concurrency
@@ -357,8 +358,9 @@ class LoginFailed(RuntimeError):
 
 
 class QuotaExhausted(RuntimeError):
-    """The account's allowance is spent or over its limit; ``due_at`` is
-    the epoch second ``account_fallback.usable_at`` allows its next use."""
+    """The account's allowance is spent or over its limit, or it is in
+    its peak hours; ``due_at`` is the epoch second ``account_fallback``
+    allows its next use."""
 
     def __init__(self, message: str, due_at: float) -> None:
         super().__init__(message)
@@ -375,6 +377,16 @@ def _quota_hold(account: str, log: Sequence[Attempt], allowance_limit: float,
         f"{due_at - now:.0f}s with {log[-1].remaining_allowance:.0%} of its "
         f"allowance left; last failure (possibly another process' call): "
         f"{log[-1].error or '-'}", due_at)
+
+
+def _account_hold(account: Account, now: float) -> QuotaExhausted:
+    """Why ``next_account`` held ``account``, due when it no longer does."""
+    peak_end = account.peak_hours.end_at(now) if account.peak_hours else 0
+    quota = _quota_hold(account.name, account.log, account.allowance_limit, now)
+    if quota and quota.due_at >= peak_end:
+        return quota
+    return QuotaExhausted(
+        f"no provider call: {account.name} is in its peak hours", peak_end)
 
 
 def ensure_quota(account: str, allowance_limit: float = 1.0) -> None:
@@ -1241,6 +1253,7 @@ class Reviewer(ABC):
     ``quota_key`` is the ``account_log`` key of the account the reviewer
     spends, ``None`` for a backend without a quota hold, and
     ``allowance_limit`` the share of that account's allowance it may use.
+    In its ``peak_hours`` the reviewer does not run.
     """
 
     name: str
@@ -1250,6 +1263,7 @@ class Reviewer(ABC):
     fallback_for: frozenset[Outcome] = frozenset(Outcome)
     quota_key: str | None = None
     allowance_limit: float = 1.0
+    peak_hours: PeakHours | None = None
 
     @abstractmethod
     def run(self, ctx: ReviewContext) -> dict[str, object]:
@@ -1291,6 +1305,7 @@ def _accounts(reviewer: Reviewer, fallbacks: Sequence[Reviewer],
             fallback_for=stand_in.fallback_for,
             turn_attempts=1 if fallback else attempts,
             allowance_limit=on_account.allowance_limit,
+            peak_hours=on_account.peak_hours,
             log=account_log.read(on_account.quota_key) if on_account.quota_key else ()))
         for fallback, stand_in in enumerate((reviewer, *fallbacks))
         for on_account in (stand_in, *stand_in.alternates)]
@@ -1313,8 +1328,7 @@ def _choose_account(reviewer: Reviewer, fallbacks: Sequence[Reviewer], attempts:
     if not choice.held:
         return None
     holds = [*held, *(
-        _quota_hold(accounts[index].name, accounts[index].log,
-                    accounts[index].allowance_limit, now)
+        _account_hold(accounts[index], now)
         for index in choice.held if (index, Outcome.ALLOWANCE_EXHAUSTED) not in failed)]
     raise QuotaExhausted("; ".join(map(str, holds)), min(hold.due_at for hold in holds))
 

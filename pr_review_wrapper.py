@@ -231,7 +231,8 @@ def parse_args() -> argparse.Namespace:
              f"it runs ({', '.join(REVIEW_PROMPTS)}, default {REVIEW_PROMPTS[0]}); "
              "--task issue takes no prompt. Every reviewer option takes "
              "'A|B' to run B while the allowance of A's account is used up, "
-             "and ':allowance-limit=0.9' to use only that share of it.",
+             "':allowance-limit=0.9' to use only that share of it, and "
+             "':peak-hours=6-10/mon-fri' to not run in those hours (UTC).",
     )
     p.add_argument(
         "--extra-model",
@@ -2073,9 +2074,9 @@ def main() -> int:
             sys.stdout.write(format_turn_failure(exc) + "\n")
             return EXIT_TURN_FAILED
         except QuotaExhausted as exc:
-            logger.error("giving up, every account's quota is exhausted: %s", exc)
+            logger.error("giving up, every account is held: %s", exc)
             sys.stdout.write(format_hold(
-                f"every account's quota is exhausted: {exc}", exc.due_at) + "\n")
+                f"every account is held: {exc}", exc.due_at) + "\n")
             return EXIT_REVIEW_HELD
         except Exception:
             if not poisoned_session_ids:

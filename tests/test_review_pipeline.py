@@ -42,13 +42,14 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from account_fallback import Outcome  # noqa: E402
+from account_fallback import Outcome, PeakHours  # noqa: E402
 from llm_prompt import COMBINER_ROLE, REVIEWER_ROLE  # noqa: E402
 from llm_review_api import (REVIEWER_PROGRESS_STATES, LoginFailed, Review,  # noqa: E402
                             ReviewContext, Reviewer,
@@ -171,6 +172,17 @@ class MakeReviewerTests(unittest.TestCase):
                 review_pipeline.make_reviewer(
                     f"zai:glm-4.6:allowance-limit={limit}", args=_args(), resources=None,
                     role=REVIEWER_ROLE, verbose=False)
+
+    def test_peak_hours_are_the_reviewers(self) -> None:
+        r = review_pipeline.make_reviewer(
+            "zai:glm-4.6:peak-hours=6-10/mon-fri|zai:glm-4.6:api-key-env=SECOND_KEY",
+            args=_args(), resources=None, role=REVIEWER_ROLE, verbose=False)
+        self.assertEqual([PeakHours(start=6, end=10, days=frozenset(range(5))), None],
+                         [r.peak_hours, r.alternates[0].peak_hours])
+        with self.assertRaisesRegex(SystemExit, "peak-hours"):
+            review_pipeline.make_reviewer(
+                "zai:glm-4.6:peak-hours=6-25", args=_args(), resources=None,
+                role=REVIEWER_ROLE, verbose=False)
 
     def test_openai_prefix_builds_openai(self) -> None:
         r = review_pipeline.make_reviewer("openai:gpt-5.4", args=_args(), resources=None, role=REVIEWER_ROLE, verbose=False)
@@ -960,6 +972,28 @@ class TurnRetryFallbackTests(unittest.TestCase):
         allowance_left("codex/second", 0.9, 0.05, time.time() + 3600)
         review_with_turn_retries(primary, _ctx(), attempts=4)
         self.assertEqual([0, 1, 1], [primary.calls, second.calls, third.calls])
+
+    def test_a_reviewer_in_its_peak_hours_runs_on_its_next_account(self) -> None:
+        primary = _FlaggedReviewer("zai:glm", self.DRAFT, fail_times=0)
+        second = _FlaggedReviewer("zai:glm+second", self.DRAFT, fail_times=0)
+        primary.peak_hours, primary.alternates = PeakHours(start=0, end=24), (second,)
+        review_with_turn_retries(primary, _ctx(), attempts=4)
+        self.assertEqual([0, 1], [primary.calls, second.calls])
+
+    def test_a_reviewer_in_its_peak_hours_is_held_until_they_end(self) -> None:
+        primary = _FlaggedReviewer("zai:glm", self.DRAFT, fail_times=0)
+        primary.quota_key, primary.peak_hours = "zai/key", PeakHours(start=6, end=10)
+        day = 20 * 365 * 86400
+        for hour, due_hour, error in (
+                (7, 10, "^no provider call: zai:glm is in its peak hours$"),
+                (9.9, 10.4, "^BACKOFF, .*plan usage limit reached$")):
+            with self.subTest(hour=hour), \
+                    mock.patch.object(time, "time", return_value=day + hour * 3600):
+                quota_exhausted("zai/key", "plan usage limit reached")
+                with self.assertRaisesRegex(QuotaExhausted, error) as caught:
+                    review_with_turn_retries(primary, _ctx(), attempts=4)
+                self.assertAlmostEqual(day + due_hour * 3600, caught.exception.due_at)
+        self.assertEqual(0, primary.calls)
 
     def test_every_account_held_raises_the_earliest_due_time(self) -> None:
         primary = _FlaggedReviewer("codex:sol", self.DRAFT, fail_times=0)

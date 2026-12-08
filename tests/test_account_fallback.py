@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import sys
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -42,7 +43,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from account_fallback import (Account, Attempt, Choice, Outcome,  # noqa: E402
-                              next_account, usable_at)
+                              PeakHours, next_account, usable_at)
 
 EXHAUSTED, CYBER, FAILED = (Outcome.ALLOWANCE_EXHAUSTED, Outcome.CYBER_FLAGGED,
                             Outcome.TURN_FAILED)
@@ -101,6 +102,40 @@ class UsableAtTests(unittest.TestCase):
                          usable_at((_use(0.0), _use(0.0, resets_in=-HOUR)), 1.0))
 
 
+def _utc(day: int, hour: int, minute: int = 0) -> float:
+    """A moment of December 2026, whose 7th is a Monday."""
+    return datetime(2026, 12, day, hour, minute, tzinfo=timezone.utc).timestamp()
+
+
+class PeakHoursTests(unittest.TestCase):
+    def test_the_hours_end_at_their_end(self) -> None:
+        for peak_hours, now, end in (
+                ("6-10", _utc(8, 6), _utc(8, 10)),
+                ("6-10", _utc(8, 9, 59), _utc(8, 10)),
+                ("6-10", _utc(8, 5, 59), 0),
+                ("6-10", _utc(8, 10), 0),
+                ("22-2", _utc(8, 23), _utc(9, 2)),
+                ("22-2", _utc(9, 1), _utc(9, 2)),
+                ("22-2", _utc(9, 2), 0),
+                ("0-24", _utc(8, 12), _utc(9, 0)),
+                ("7-7", _utc(8, 6), _utc(8, 7)),
+                ("6-10/mon-fri", _utc(11, 9), _utc(11, 10)),
+                ("6-10/mon-fri", _utc(12, 9), 0),
+                ("6-10/sat-mon", _utc(13, 9), _utc(13, 10)),
+                ("6-10/sat-mon", _utc(14, 9), _utc(14, 10)),
+                ("6-10/sat-mon", _utc(15, 9), 0),
+                ("22-2/fri-fri", _utc(12, 1), _utc(12, 2)),
+                ("22-2/fri-fri", _utc(12, 23), 0)):
+            with self.subTest(peak_hours=peak_hours, now=now):
+                self.assertEqual(end, PeakHours.parse(peak_hours).end_at(now))
+
+    def test_hours_that_are_none_are_rejected(self) -> None:
+        for peak_hours in ("", "6", "6-", "10-25", "24-2", "-1-4", "6-10-12", "a-b",
+                           "6-10/", "6-10/mon", "6-10/mon-friday", "6-10/1-5"):
+            with self.subTest(peak_hours=peak_hours), self.assertRaises(ValueError):
+                PeakHours.parse(peak_hours)
+
+
 class NextAccountTests(unittest.TestCase):
     """The stage: a reviewer on two logins, the second limited to 90% of
     its allowance, a cyber fallback and a fallback for every failure."""
@@ -126,6 +161,14 @@ class NextAccountTests(unittest.TestCase):
     def test_a_hold_that_ended_frees_the_account(self) -> None:
         stage = self._stage(first=(_use(0.0, ago=2 * HOUR, resets_in=HOUR),))
         self.assertEqual(Choice(index=0), next_account(stage, [], NOW))
+
+    def test_an_account_in_its_peak_hours_is_held(self) -> None:
+        stage = self._stage()[:2]
+        stage[0] = stage[0].model_copy(update={"peak_hours": PeakHours.parse("6-10")})
+        self.assertEqual(Choice(index=1), next_account(stage, [], _utc(8, 7)))
+        self.assertEqual(Choice(index=0), next_account(stage, [], _utc(8, 11)))
+        self.assertEqual(Choice(index=None, held=(0,)),
+                         next_account(stage[:1], [], _utc(8, 7)))
 
     def test_every_account_held_names_them(self) -> None:
         spent = (_use(0.0, resets_in=HOUR),)

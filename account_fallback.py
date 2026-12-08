@@ -30,22 +30,26 @@
 The fallback rules: which account a review stage runs on next.
 
 What belongs here: every rule that picks or refuses an account -- the
-allowance an account may use, how long a spent one is held, when a
-failed turn is tried again and which fallback stands in for which
-failure.
+allowance an account may use, how long a spent one is held, the hours
+it is not used in, when a failed turn is tried again and which fallback
+stands in for which failure.
 What does NOT belong: running a reviewer, classifying its failure and
 persisting an account's log.
 """
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from enum import IntEnum
 from itertools import takewhile
 from typing import Sequence
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
-__all__ = ["Account", "Attempt", "Choice", "Outcome", "next_account", "usable_at"]
+__all__ = ["Account", "Attempt", "Choice", "Outcome", "PeakHours", "next_account",
+           "usable_at"]
+
+_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 class Outcome(IntEnum):
     ALLOWANCE_EXHAUSTED = 1
@@ -72,6 +76,42 @@ class Attempt(BaseModel):
     error: str = ""
 
 
+class PeakHours(BaseModel):
+    """Hours of the week, in UTC, an account is not used in.
+
+    start, end: hours of the day; an end not after the start is on the
+                next day
+    days:       the weekdays the hours start on, 0 for Monday
+    """
+    model_config = ConfigDict(frozen=True)
+
+    start: int = Field(ge=0, lt=24)
+    end: int = Field(ge=0, le=24)
+    days: frozenset[int] = frozenset(range(7))
+
+    @classmethod
+    def parse(cls, hours_on_days: str) -> PeakHours:
+        """``START-END[/DAY-DAY]``, e.g. ``6-10/mon-fri``; raises
+        ValueError for anything else."""
+        hours, on_days, days = hours_on_days.partition("/")
+        start, end = map(int, hours.split("-"))
+        first, last = map(_WEEKDAYS.index, (days if on_days else "mon-sun").split("-"))
+        return cls(start=start, end=end, days=frozenset(
+            (first + offset) % 7 for offset in range((last - first) % 7 + 1)))
+
+    def end_at(self, now: float) -> float:
+        """The epoch second the peak hours containing ``now`` end, 0
+        outside them."""
+        moment = datetime.fromtimestamp(now, timezone.utc)
+        for days_ago in (1, 0):
+            start = (moment - timedelta(days=days_ago)).replace(
+                hour=self.start, minute=0, second=0, microsecond=0)
+            end = start + timedelta(hours=(self.end - self.start) % 24 or 24)
+            if start.weekday() in self.days and start <= moment < end:
+                return end.timestamp()
+        return 0
+
+
 class Account(BaseModel):
     """One way to run a review stage: a reviewer on one login or key.
 
@@ -82,6 +122,7 @@ class Account(BaseModel):
                      stands in for
     turn_attempts:   how many failed turns the reviewer may have
     allowance_limit: share of the allowance the account may use
+    peak_hours:      when the account is not used, None for never
     log:             its uses by earlier reviews, oldest first
     """
     model_config = ConfigDict(frozen=True)
@@ -91,6 +132,7 @@ class Account(BaseModel):
     fallback_for: frozenset[Outcome] = frozenset()
     turn_attempts: int
     allowance_limit: float = 1.0
+    peak_hours: PeakHours | None = None
     log: tuple[Attempt, ...] = ()
 
 
@@ -133,11 +175,11 @@ def next_account(accounts: Sequence[Account],
 
     The stage starts on its own reviewer and moves forward only. A
     reviewer runs on the first of its accounts that is within its
-    allowance and logged in. Once none is left, or its turns failed
-    ``turn_attempts`` times, the next reviewer whose ``fallback_for``
-    names the last turn failure stands in -- Outcome.ALLOWANCE_EXHAUSTED
-    when no turn failed. A cyber flag does not wait for the other
-    attempts when such a reviewer is configured.
+    allowance, outside its peak hours and logged in. Once none is left,
+    or its turns failed ``turn_attempts`` times, the next reviewer whose
+    ``fallback_for`` names the last turn failure stands in --
+    Outcome.ALLOWANCE_EXHAUSTED when no turn failed. A cyber flag does
+    not wait for the other attempts when such a reviewer is configured.
 
     accounts: every account of the stage, its own reviewer's first
     attempts: the stage's failed attempts so far, oldest first, each the
@@ -159,7 +201,8 @@ def next_account(accounts: Sequence[Account],
         if (index, Outcome.LOGIN_FAILED) in attempts:
             continue
         if ((index, Outcome.ALLOWANCE_EXHAUSTED) in attempts
-                or usable_at(account.log, account.allowance_limit) > now):
+                or usable_at(account.log, account.allowance_limit) > now
+                or account.peak_hours and account.peak_hours.end_at(now)):
             held.append(index)
         else:
             return Choice(index=index)

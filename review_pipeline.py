@@ -46,6 +46,7 @@ import re
 from pathlib import Path
 from typing import Callable
 
+from account_fallback import PeakHours
 from cli_backends import CLI_BACKENDS
 from codex_reviewer import resolve_web_search
 from llm_output_hacks import hide_scope_block
@@ -127,6 +128,8 @@ def _reviewer_on_account(
 
     ``allowance-limit=SHARE`` is the share of the account's allowance the
     reviewer may use, 1 when not given.
+    ``peak-hours=START-END[/DAY-DAY]`` are the hours, in UTC, the reviewer
+    does not run in (``PeakHours.parse``).
     Other options select a credential other than the deployment default, so
     one spec can name e.g. the same codex model on a different login:
     ``codex-home=DIR`` / ``agy-home=DIR`` / ``grok-home=DIR`` /
@@ -188,6 +191,11 @@ def _reviewer_on_account(
     if not 0 < allowance_limit <= 1:
         raise SystemExit(f"--model {spec!r}: allowance-limit {allowance_limit} "
                          f"is not a share above 0 up to 1")
+    try:
+        peak_hours = (PeakHours.parse(options.pop("peak-hours"))
+                      if "peak-hours" in options else None)
+    except ValueError as exc:
+        raise SystemExit(f"--model {spec!r}: peak-hours: {exc}")
     if options:
         raise SystemExit(
             f"--model {spec!r}: unsupported option(s): {', '.join(sorted(options))}"
@@ -265,6 +273,7 @@ def _reviewer_on_account(
     else:
         raise SystemExit(f"--model {spec!r}: unknown provider {provider!r} (use openai/anthropic/zai/openrouter/gemini/codex/agy/grok/claude)")
     reviewer.allowance_limit = allowance_limit
+    reviewer.peak_hours = peak_hours
     return reviewer
 
 

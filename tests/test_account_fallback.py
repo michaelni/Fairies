@@ -150,13 +150,14 @@ class NextAccountTests(unittest.TestCase):
 
     def test_the_first_account_within_its_allowance_runs(self) -> None:
         spent, over_limit = (_use(0.0, resets_in=HOUR),), (_use(0.05, resets_in=HOUR),)
-        for stage, index in ((self._stage(), 0),
-                             (self._stage(first=spent), 1),
-                             (self._stage(first=spent, second=(_use(0.2),)), 1),
-                             (self._stage(first=spent, second=over_limit), 3),
-                             (self._stage(first=(_use(0.05),), second=over_limit), 0)):
+        for stage, index, held in (
+                (self._stage(), 0, ()),
+                (self._stage(first=spent), 1, (0,)),
+                (self._stage(first=spent, second=(_use(0.2),)), 1, (0,)),
+                (self._stage(first=spent, second=over_limit), 3, (0, 1)),
+                (self._stage(first=(_use(0.05),), second=over_limit), 0, ())):
             with self.subTest(index=index):
-                self.assertEqual(Choice(index=index), next_account(stage, [], NOW))
+                self.assertEqual(Choice(index=index, held=held), next_account(stage, [], NOW))
 
     def test_a_hold_that_ended_frees_the_account(self) -> None:
         stage = self._stage(first=(_use(0.0, ago=2 * HOUR, resets_in=HOUR),))
@@ -165,7 +166,7 @@ class NextAccountTests(unittest.TestCase):
     def test_an_account_in_its_peak_hours_is_held(self) -> None:
         stage = self._stage()[:2]
         stage[0] = stage[0].model_copy(update={"peak_hours": PeakHours.parse("6-10")})
-        self.assertEqual(Choice(index=1), next_account(stage, [], _utc(8, 7)))
+        self.assertEqual(Choice(index=1, held=(0,)), next_account(stage, [], _utc(8, 7)))
         self.assertEqual(Choice(index=0), next_account(stage, [], _utc(8, 11)))
         self.assertEqual(Choice(index=None, held=(0,)),
                          next_account(stage[:1], [], _utc(8, 7)))
@@ -177,15 +178,15 @@ class NextAccountTests(unittest.TestCase):
             next_account(self._stage(first=spent, second=spent, last=spent), [], NOW))
 
     def test_an_exhaustion_of_this_stage_outweighs_the_log(self) -> None:
-        self.assertEqual(Choice(index=1),
+        self.assertEqual(Choice(index=1, held=(0,)),
                          next_account(self._stage(), [(0, EXHAUSTED)], NOW))
-        self.assertEqual(Choice(index=3),
+        self.assertEqual(Choice(index=3, held=(0, 1)),
                          next_account(self._stage(), [(0, EXHAUSTED), (1, EXHAUSTED)], NOW))
 
     def test_a_failed_login_leaves_the_reviewers_next_account(self) -> None:
         spent = (_use(0.0, resets_in=HOUR),)
         self.assertEqual(Choice(index=1), next_account(self._stage(), [(0, LOGIN)], NOW))
-        self.assertEqual(Choice(index=3),
+        self.assertEqual(Choice(index=3, held=(0,)),
                          next_account(self._stage(first=spent), [(1, LOGIN)], NOW))
         self.assertEqual(Choice(index=None, held=(0,)),
                          next_account(self._stage(first=spent)[:2], [(1, LOGIN)], NOW))
@@ -198,7 +199,7 @@ class NextAccountTests(unittest.TestCase):
 
     def test_the_attempts_count_across_the_reviewers_accounts(self) -> None:
         attempts = [(0, FAILED), (0, FAILED), (0, EXHAUSTED), (1, FAILED)]
-        self.assertEqual(Choice(index=1), next_account(self._stage(), attempts, NOW))
+        self.assertEqual(Choice(index=1, held=(0,)), next_account(self._stage(), attempts, NOW))
         self.assertEqual(Choice(index=3),
                          next_account(self._stage(), [*attempts, (1, FAILED)], NOW))
 
@@ -207,8 +208,8 @@ class NextAccountTests(unittest.TestCase):
 
     def test_a_cyber_fallback_out_of_allowance_leaves_the_next_one(self) -> None:
         stage = self._stage(cyber=(_use(0.0, resets_in=HOUR),))
-        self.assertEqual(Choice(index=3), next_account(stage, [(0, CYBER)], NOW))
-        self.assertEqual(Choice(index=3),
+        self.assertEqual(Choice(index=3, held=(2,)), next_account(stage, [(0, CYBER)], NOW))
+        self.assertEqual(Choice(index=3, held=(2,)),
                          next_account(self._stage(), [(0, CYBER), (2, EXHAUSTED)], NOW))
 
     def test_a_cyber_flag_without_a_fallback_for_it_is_tried_again(self) -> None:

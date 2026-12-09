@@ -205,5 +205,5 @@ def next_account(accounts: Sequence[Account],
                 or account.peak_hours and account.peak_hours.end_at(now)):
             held.append(index)
         else:
-            return Choice(index=index)
+            return Choice(index=index, held=tuple(held))
     return Choice(index=None, held=tuple(held))

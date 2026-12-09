@@ -970,7 +970,11 @@ class TurnRetryFallbackTests(unittest.TestCase):
         quota_exhausted("codex/home", "plan usage limit reached")
         review_with_turn_retries(primary, _ctx(), attempts=4)
         allowance_left("codex/second", 0.9, 0.05, time.time() + 3600)
-        review_with_turn_retries(primary, _ctx(), attempts=4)
+        with self.assertLogs("llm_review_api", level="INFO") as logs:
+            review_with_turn_retries(primary, _ctx(), attempts=4)
+        self.assertRegex(logs.output[0], "account skipped: .*codex:sol is held .* 0% of its")
+        self.assertRegex(logs.output[1],
+                         "account skipped: .*codex:sol\\+second is held .* 5% of its")
         self.assertEqual([0, 1, 1], [primary.calls, second.calls, third.calls])
 
     def test_a_reviewer_in_its_peak_hours_runs_on_its_next_account(self) -> None:

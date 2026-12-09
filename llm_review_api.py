@@ -1323,13 +1323,15 @@ def _choose_account(reviewer: Reviewer, fallbacks: Sequence[Reviewer], attempts:
     reviewers, accounts = zip(*_accounts(reviewer, fallbacks, attempts))
     now = time.time()
     choice = next_account(accounts, failed, now)
+    skipped = [_account_hold(accounts[index], now)
+               for index in choice.held if (index, Outcome.ALLOWANCE_EXHAUSTED) not in failed]
+    for hold in skipped:
+        logger.info("account skipped: %s", hold)
     if choice.index is not None:
         return choice.index, reviewers[choice.index]
     if not choice.held:
         return None
-    holds = [*held, *(
-        _account_hold(accounts[index], now)
-        for index in choice.held if (index, Outcome.ALLOWANCE_EXHAUSTED) not in failed)]
+    holds = [*held, *skipped]
     raise QuotaExhausted("; ".join(map(str, holds)), min(hold.due_at for hold in holds))
 
 

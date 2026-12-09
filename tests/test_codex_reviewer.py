@@ -485,6 +485,23 @@ class CodexReviewerRunTests(unittest.TestCase):
         self.assertAlmostEqual(time.time() + 15 * 60, held.exception.due_at, delta=5)
         self.assertEqual([], self.container.run_cmds)
 
+    def test_a_limit_above_1_uses_a_spent_account_until_it_is_refused(self) -> None:
+        reviewer = self._reviewer()
+        reviewer.allowance_limit = 1.5
+        spent = _CODEX_0_157_SESSION_TOKEN_COUNT.replace('"used_percent":52.0',
+                                                         '"used_percent":100.0')
+        self._run(reviewer=reviewer, token_count=spent)
+        self._run(reviewer=reviewer, token_count=spent)
+        self.assertEqual(0, account_log.read(reviewer.quota_key)[-1].remaining_allowance)
+        with self.assertRaises(QuotaExhausted):
+            self._run(reviewer=reviewer, jsonl=_USAGE_LIMIT_EVENT, last_message=None,
+                      returncode=1)
+        self.container.run_cmds.clear()
+        with self.assertRaisesRegex(QuotaExhausted, "is held") as held:
+            self._run(reviewer=reviewer)
+        self.assertAlmostEqual(time.time() + 15 * 60, held.exception.due_at, delta=5)
+        self.assertEqual([], self.container.run_cmds)
+
     def test_the_longer_of_two_usage_windows_counts(self) -> None:
         reviewer = self._reviewer()
         self._run(reviewer=reviewer, token_count=_CODEX_0_157_SESSION_TOKEN_COUNT.replace(

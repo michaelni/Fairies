@@ -82,6 +82,13 @@ class UsableAtTests(unittest.TestCase):
                     self.assertEqual(NOW + hold, usable_at(
                         (_use(remaining, resets_in=5 * HOUR),) * uses, limit))
 
+    def test_a_limit_above_1_holds_only_a_refused_account(self) -> None:
+        spent = _use(0.0, resets_in=5 * HOUR)
+        refused = spent.model_copy(update={"error": "plan usage limit reached"})
+        self.assertEqual(0, usable_at((spent,) * 3, 1.5))
+        self.assertEqual(0, usable_at((refused, spent), 1.5))
+        self.assertEqual(NOW + 30 * MINUTE, usable_at((spent, refused, refused), 1.5))
+
     def test_a_reset_within_15_minutes_is_not_tried_before_them(self) -> None:
         self.assertEqual(NOW + 15 * MINUTE,
                          usable_at((_use(0.0), _use(0.0, resets_in=MINUTE)), 1.0))

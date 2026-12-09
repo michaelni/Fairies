@@ -231,7 +231,8 @@ def parse_args() -> argparse.Namespace:
              f"it runs ({', '.join(REVIEW_PROMPTS)}, default {REVIEW_PROMPTS[0]}); "
              "--task issue takes no prompt. Every reviewer option takes "
              "'A|B' to run B while the allowance of A's account is used up, "
-             "':allowance-limit=0.9' to use only that share of it, and "
+             "':allowance-limit=0.9' to use only that share of it (above 1: "
+             "until the provider refuses), and "
              "':peak-hours=6-10/mon-fri' to not run in those hours (UTC).",
     )
     p.add_argument(

@@ -156,17 +156,17 @@ class MakeReviewerTests(unittest.TestCase):
     def test_further_specs_are_the_reviewers_other_accounts(self) -> None:
         r = review_pipeline.make_reviewer(
             "codex:gpt-5.6-sol@high|codex:gpt-5.6-sol@high:codex-home=/second-home"
-            ":allowance-limit=0.9|zai:glm-4.6@low",
+            ":allowance-limit=0.9|zai:glm-4.6@low:allowance-limit=1.5",
             args=_codex_args(), resources=None, role=REVIEWER_ROLE, verbose=False)
         second, third = r.alternates
         self.assertEqual(["codex:gpt-5.6-sol", "codex:gpt-5.6-sol+second-home", "zai:glm-4.6"],
                          [r.name, second.name, third.name])
-        self.assertEqual([1.0, 0.9, 1.0],
+        self.assertEqual([1.0, 0.9, 1.5],
                          [r.allowance_limit, second.allowance_limit, third.allowance_limit])
         self.assertEqual(((), ()), (second.alternates, third.alternates))
 
     def test_an_allowance_limit_that_is_no_share_is_rejected(self) -> None:
-        for limit in ("most", "90", "0", "-0.5", "nan"):
+        for limit in ("most", "0", "-0.5", "nan"):
             with self.subTest(limit=limit), \
                     self.assertRaisesRegex(SystemExit, "allowance-limit"):
                 review_pipeline.make_reviewer(

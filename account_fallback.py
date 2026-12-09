@@ -121,7 +121,8 @@ class Account(BaseModel):
     fallback_for:    the outcomes of an earlier reviewer this one
                      stands in for
     turn_attempts:   how many failed turns the reviewer may have
-    allowance_limit: share of the allowance the account may use
+    allowance_limit: share of the allowance the account may use; above 1
+                     it is used until the provider refuses
     peak_hours:      when the account is not used, None for never
     log:             its uses by earlier reviews, oldest first
     """
@@ -149,7 +150,7 @@ class Choice(BaseModel):
 
 def usable_at(log: Sequence[Attempt], allowance_limit: float) -> float:
     """The epoch second from which the account of ``log`` may be used
-    again, 0 while it is within ``allowance_limit``.
+    again, 0 while it is within ``allowance_limit`` and was not refused.
 
     An account over its limit is held 15 minutes, doubled for every use
     in a row that left it over the limit up to a week, 12 hours when no
@@ -157,7 +158,7 @@ def usable_at(log: Sequence[Attempt], allowance_limit: float) -> float:
     its allowance: the provider may reset it earlier than it said.
     """
     over_limit = len(list(takewhile(
-        lambda attempt: attempt.remaining_allowance is not None
+        lambda attempt: attempt.error or attempt.remaining_allowance is not None
         and 1 - attempt.remaining_allowance >= allowance_limit, reversed(log))))
     if not over_limit:
         return 0

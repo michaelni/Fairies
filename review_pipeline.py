@@ -127,7 +127,8 @@ def _reviewer_on_account(
     spec.
 
     ``allowance-limit=SHARE`` is the share of the account's allowance the
-    reviewer may use, 1 when not given.
+    reviewer may use, 1 when not given; above 1 the account is used until
+    the provider refuses.
     ``peak-hours=START-END[/DAY-DAY]`` are the hours, in UTC, the reviewer
     does not run in (``PeakHours.parse``).
     Other options select a credential other than the deployment default, so
@@ -188,9 +189,9 @@ def _reviewer_on_account(
         allowance_limit = float(options.pop("allowance-limit", 1))
     except ValueError as exc:
         raise SystemExit(f"--model {spec!r}: allowance-limit: {exc}")
-    if not 0 < allowance_limit <= 1:
+    if not allowance_limit > 0:
         raise SystemExit(f"--model {spec!r}: allowance-limit {allowance_limit} "
-                         f"is not a share above 0 up to 1")
+                         f"is not a share above 0")
     try:
         peak_hours = (PeakHours.parse(options.pop("peak-hours"))
                       if "peak-hours" in options else None)

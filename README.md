@@ -382,7 +382,8 @@ To bill the xAI API instead of the subscription, put an API key in a file
 Several accounts are written as one model spec, `A|B`, e.g.
 `grok:M|grok:M:grok-home=DIR2:allowance-limit=0.9`: a review runs on the
 first that has not used its `allowance-limit` share (default 1) of its
-usage allowance.
+usage allowance. With a limit above 1 the account stays in use once the
+allowance is spent, until the provider refuses.
 
 `:peak-hours=6-10/mon-fri` skips a reviewer in those hours (UTC, days
 optional).

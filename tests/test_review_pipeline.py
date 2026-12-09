@@ -38,6 +38,7 @@ are never made; reviewers are fakes implementing the shared interface.
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import sys
 import tempfile
 import time
@@ -62,7 +63,7 @@ import review_pipeline  # noqa: E402
 from test_account_log import isolate  # noqa: E402
 from codex_reviewer import CodexReviewer, CodexTurnFailed  # noqa: E402
 import workset  # noqa: E402
-from openai_reviewer import OpenAIReviewer  # noqa: E402
+from openai_reviewer import OpenAIResources, OpenAIReviewer  # noqa: E402
 from anthropic_reviewer import AnthropicReviewer  # noqa: E402
 from gemini_reviewer import GeminiReviewer  # noqa: E402
 from chat_completions_reviewer import ChatCompletionsReviewer  # noqa: E402
@@ -298,6 +299,23 @@ class MakeReviewerTests(unittest.TestCase):
             "gemini:gemini-3.8-flash:api-key-env=GEMINI_API_KEY_2",
             args=_args(), resources=None, role=REVIEWER_ROLE, verbose=False)
         self.assertEqual("GEMINI_API_KEY_2", r.api_key_env)
+        second_account = OpenAIResources(
+            client=None, tools=[], include=[], patch_file_id=None,
+            vector_store_ids=[], uploaded_file_ids=[], debug_dir_specified=False)
+        r = review_pipeline.make_reviewer(
+            "openai:gpt-5.4:api-key-env=OPENAI_API_KEY_2", args=_args(),
+            resources=replace(second_account, other_accounts={"OPENAI_API_KEY_2": second_account}),
+            role=REVIEWER_ROLE, verbose=False)
+        self.assertIs(second_account, r.res)
+        self.assertEqual("openai:gpt-5.4+OPENAI_API_KEY_2", r.name)
+
+    def test_openai_api_key_envs(self) -> None:
+        self.assertEqual(
+            {"OPENAI_API_KEY", "OPENAI_API_KEY_2"},
+            review_pipeline.openai_api_key_envs([
+                "openai:gpt-5.4@high", "codex:gpt-5.4:codex-home=/second-home",
+                "openai:gpt-5.4:allowance-limit=0.9:api-key-env=OPENAI_API_KEY_2",
+                "zai:glm-4.6:api-key-env=ZAI_API_KEY_2"]))
 
     def test_option_value_may_contain_colons(self) -> None:
         """A Windows codex home like C:\\codex-home survives the split."""

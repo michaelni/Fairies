@@ -70,6 +70,7 @@ from llm_review_api import (
     SchemaError,
 )
 from openai_common import (
+    API_KEY_ENV,
     DEFAULT_RATE_LIMIT_RETRIES,
     InputContentItem,
     JsonObject,
@@ -859,6 +860,9 @@ class OpenAIResources:
     rebuilt per call. ``uploaded_file_ids`` is the entrypoint's own
     cleanup list; the reviewer appends any file it uploads (e.g. the
     source bundle) so the outer ``finally`` deletes it.
+
+    ``other_accounts`` are the resources of the reviewers with an
+    ``api-key-env``, by that variable; they have no vector store.
     """
 
     client: OpenAI | None
@@ -869,6 +873,7 @@ class OpenAIResources:
     vector_store_ids: list[str]
     uploaded_file_ids: list[str]
     debug_dir_specified: bool
+    other_accounts: dict[str, OpenAIResources] = field(default_factory=dict)
 
 
 class OpenAIReviewer(Reviewer):
@@ -893,9 +898,10 @@ class OpenAIReviewer(Reviewer):
         max_output_tokens: int | None = None,
         service_tier: str | None = INHERIT_SERVICE_TIER,
         verbosity: str | None = None,
+        api_key_env: str = API_KEY_ENV,
     ) -> None:
         self.args = args
-        self.res = resources
+        self.res = resources if api_key_env == API_KEY_ENV else resources.other_accounts[api_key_env]
         self.model = model or args.model
         self.role = role
         self.effort = effort
@@ -905,7 +911,7 @@ class OpenAIReviewer(Reviewer):
         # is documented (--triage-service-tier) as independent of
         # --service-tier, so it must not inherit it.
         self.service_tier = args.service_tier if service_tier is INHERIT_SERVICE_TIER else service_tier
-        self.name = f"openai:{self.model}"
+        self.name = f"openai:{self.model}" + f"+{api_key_env}" * (api_key_env != API_KEY_ENV)
 
     def run(self, ctx: ReviewContext) -> dict[str, object]:
         with ctx.pass_shells() as shells, self._service_tiers() as service_tiers:
@@ -920,7 +926,7 @@ class OpenAIReviewer(Reviewer):
             return
         completion_window = BACKGROUND_COMPLETION_WINDOWS[window_tier]
         with concurrency.PooledId(
-                f"openai-continuation.{self.model}.{completion_window}") as continuation_id:
+                f"openai-continuation.{self.name.removeprefix('openai:')}.{completion_window}") as continuation_id:
             background = {"service_tier": "default", "background": True, "extra_body": {
                 "background_options": {"completion_window": completion_window,
                                        "continuation_id": continuation_id.value}}}

@@ -90,6 +90,7 @@ from common import (
     EXIT_TURN_FAILED,
     format_hold,
     format_turn_failure,
+    load_api_key,
     add_color_arg,
     apply_config_file_defaults,
     setup_logging,
@@ -114,8 +115,8 @@ from llm_review_api import (
 import branch_persist
 import review_pipeline
 from cli_backends import CLI_BACKENDS
-from review_pipeline import (make_reviewer, review_pr, run_triage,
-                             vet_review)
+from review_pipeline import (make_reviewer, openai_api_key_envs, review_pr,
+                             run_triage, vet_review)
 import workset
 import podman_host
 import podman_repos
@@ -139,8 +140,8 @@ import openai_reviewer
 import openai_vector_store
 from openai_common import (
     JsonObject,
+    API_KEY_ENV as OPENAI_API_KEY_ENV,
     delete_uploaded_file,
-    load_api_key,
     upload_text_file,
 )
 from openai_reviewer import (
@@ -1462,20 +1463,15 @@ def main() -> int:
         lambda hosts: workset_note(args, "container_hosts", hosts))
     stop_containers_and_responses_on_termination()
 
-    # OPENAI_API_KEY is only required when an OpenAI backend actually runs.
-    openai_provider_requested = any(
-        s.startswith("openai:") for s in args.reviewer_specs)
-    openai_needed = (
-        openai_provider_requested
-        or args.use_vector_store_search
-        or args.prepare_vector_store_only
-    )
-
-    client: OpenAI | None = None
-    if openai_needed:
-        api_key = load_api_key()
+    openai_reviewer_key_envs = openai_api_key_envs(args.reviewer_specs)
+    openai_clients: dict[str, OpenAI] = {}
+    for key_env in sorted(
+            openai_reviewer_key_envs
+            | ({OPENAI_API_KEY_ENV} if args.use_vector_store_search
+               or args.prepare_vector_store_only else set())):
+        api_key = load_api_key(key_env)
         if not api_key:
-            raise SystemExit("OPENAI_API_KEY is not set and was not found in .env")
+            raise SystemExit(f"{key_env} is not set and was not found in .env")
 
         openai_timeout: float | None
         if args.openai_timeout_seconds and args.openai_timeout_seconds > 0:
@@ -1484,8 +1480,8 @@ def main() -> int:
             openai_timeout = None
         if args.verbose:
             logger.debug(
-                "openai client init timeout=%s max_retries=0 tcp_keepalive=idle60s/30sx8 (sdk auto-retry disabled)",
-                f"{openai_timeout:.1f}s" if openai_timeout is not None else "none",
+                "openai client init key_env=%s timeout=%s max_retries=0 tcp_keepalive=idle60s/30sx8 (sdk auto-retry disabled)",
+                key_env, f"{openai_timeout:.1f}s" if openai_timeout is not None else "none",
             )
         # max_retries=0 disables the SDK's hidden auto-retry (default: 2).
         # Combined with the outer subprocess timeout, those silent retries
@@ -1493,12 +1489,13 @@ def main() -> int:
         # call had already succeeded, producing duplicate billed requests
         # with no visible response. Retries (when wanted) are now handled
         # explicitly inside this wrapper, or by the caller.
-        client = OpenAI(
+        openai_clients[key_env] = OpenAI(
             api_key=api_key,
             timeout=openai_timeout,
             max_retries=0,
             http_client=make_openai_http_client(),
         )
+    client = openai_clients.get(OPENAI_API_KEY_ENV)
     repo_root = find_repo_root(args.repo_root)
     repo_roots = get_all_repo_roots(repo_root, args.extra_repo_root)
     if args.prepare_vector_store_only:
@@ -1673,7 +1670,7 @@ def main() -> int:
         podman_host.pause_container(session_handles[id(session)])
         shell_tool.halt()
 
-    uploaded_file_ids: list[str] = []
+    openai_accounts: list[OpenAIResources] = []
     try:
         project_facts = read_project_facts(repo_root, args.project_facts)
         logger.debug(
@@ -1798,35 +1795,45 @@ def main() -> int:
         else:
             patch_bundle, patch_was_truncated = build_patch_bundle(patch, args.max_patch_bytes)
 
-        patch_file_id: str | None = None
-        if args.task == "pr" and openai_provider_requested:
-            patch_file_id = upload_text_file(
-                client,
-                filename="pull_request.patch.txt",
-                text=patch_bundle,
-                verbose=args.verbose,
+        def openai_account(key_env: str) -> OpenAIResources:
+            account_vector_store_ids = (
+                vector_store_ids if key_env == OPENAI_API_KEY_ENV else [])
+            # Tools and include-spec are shared between the optional triage
+            # pre-check and the main reviewer pass; the only per-stage
+            # differences are the developer prompt, user content, schema,
+            # model, effort, and max_output_tokens.
+            account = OpenAIResources(
+                client=openai_clients.get(key_env),
+                tools=build_response_tools(
+                    vector_store_ids=account_vector_store_ids,
+                    file_search_max_num_results=args.file_search_max_num_results,
+                    use_web_search=args.web_search != "off",
+                    web_search_context_size=args.web_search_context_size,
+                    web_search_cache_only=args.web_search == "cached",
+                    web_search_domains=args.web_search_domain,
+                    use_podman_shell=args.podman,
+                    machines=machines,
+                ),
+                include=build_response_include(
+                    vector_store_ids=account_vector_store_ids,
+                    use_web_search=args.web_search != "off",
+                    use_podman_shell=args.podman,
+                ),
+                patch_file_id=None,
+                vector_store_ids=account_vector_store_ids,
+                uploaded_file_ids=[],
+                debug_dir_specified=debug_dir_specified,
             )
-            uploaded_file_ids.append(patch_file_id)
-
-        # Tools and include-spec are shared between the optional triage
-        # pre-check and the main reviewer pass; the only per-stage
-        # differences are the developer prompt, user content, schema,
-        # model, effort, and max_output_tokens.
-        tools = build_response_tools(
-            vector_store_ids=vector_store_ids,
-            file_search_max_num_results=args.file_search_max_num_results,
-            use_web_search=args.web_search != "off",
-            web_search_context_size=args.web_search_context_size,
-            web_search_cache_only=args.web_search == "cached",
-            web_search_domains=args.web_search_domain,
-            use_podman_shell=args.podman,
-            machines=machines,
-        )
-        include = build_response_include(
-            vector_store_ids=vector_store_ids,
-            use_web_search=args.web_search != "off",
-            use_podman_shell=args.podman,
-        )
+            openai_accounts.append(account)
+            if args.task == "pr" and key_env in openai_reviewer_key_envs:
+                account.patch_file_id = upload_text_file(
+                    account.client,
+                    filename="pull_request.patch.txt",
+                    text=patch_bundle,
+                    verbose=args.verbose,
+                )
+                account.uploaded_file_ids.append(account.patch_file_id)
+            return account
 
         review_ctx = ReviewContext(
             request=request,
@@ -1848,15 +1855,10 @@ def main() -> int:
             collect_branches=(
                 collect_review_branches if args.persist_branches else None),
         )
-        openai_resources = OpenAIResources(
-            client=client,
-            tools=tools,
-            include=include,
-            patch_file_id=patch_file_id,
-            vector_store_ids=vector_store_ids,
-            uploaded_file_ids=uploaded_file_ids,
-            debug_dir_specified=debug_dir_specified,
-        )
+        openai_resources = openai_account(OPENAI_API_KEY_ENV)
+        openai_resources.other_accounts = {
+            key_env: openai_account(key_env)
+            for key_env in sorted(openai_reviewer_key_envs - {OPENAI_API_KEY_ENV})}
 
         def vet_verdict(review: Review) -> None:
             close_machine_shells(session for session, _ in shared_shells.values())
@@ -2147,8 +2149,9 @@ def main() -> int:
         shell_tool.abort_if_cancelled()
         raise
     finally:
-        for file_id in uploaded_file_ids:
-            delete_uploaded_file(client, file_id, verbose=args.verbose)
+        for account in openai_accounts:
+            for file_id in account.uploaded_file_ids:
+                delete_uploaded_file(account.client, file_id, verbose=args.verbose)
         close_machine_shells(session for _, session in ensemble_shells)
 
 

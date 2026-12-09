@@ -80,7 +80,8 @@ InputContentItem: TypeAlias = dict[str, object]
 ResponseKwargs: TypeAlias = dict[str, object]
 
 
-load_api_key = partial(common.load_api_key, "OPENAI_API_KEY")
+API_KEY_ENV = "OPENAI_API_KEY"
+load_api_key = partial(common.load_api_key, API_KEY_ENV)
 
 
 DEFAULT_RATE_LIMIT_RETRIES = 30

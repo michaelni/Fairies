@@ -45,7 +45,7 @@ from dataclasses import replace
 import logging
 import re
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 from account_fallback import PeakHours
 from cli_backends import CLI_BACKENDS
@@ -65,6 +65,7 @@ from llm_review_api import (
     review_with_turn_retries,
     run_parallel,
 )
+from openai_common import API_KEY_ENV as OPENAI_API_KEY_ENV
 from openai_reviewer import (
     INHERIT_SERVICE_TIER,
     OpenAIResources,
@@ -74,6 +75,7 @@ from podman_host import ContainerInfraError
 
 __all__ = [
     "make_reviewer",
+    "openai_api_key_envs",
     "review_pr",
     "run_triage",
     "vet_review",
@@ -100,6 +102,13 @@ def _split_spec_options(spec: str) -> tuple[str, dict[str, str]]:
         else:
             opts[-1] += ":" + seg
     return ":".join(head), dict(o.split("=", 1) for o in opts)
+
+
+def openai_api_key_envs(on_account_specs: Iterable[str]) -> set[str]:
+    """The key variables of the ``openai:`` specs among
+    ``provider:model[@effort][:key=value]`` specs."""
+    return {_split_spec_options(spec)[1].get("api-key-env", OPENAI_API_KEY_ENV)
+            for spec in on_account_specs if spec.startswith("openai:")}
 
 
 def make_reviewer(spec: str, **on_account_args: object) -> Reviewer:
@@ -136,8 +145,9 @@ def _reviewer_on_account(
     one spec can name e.g. the same codex model on a different login:
     ``codex-home=DIR`` / ``agy-home=DIR`` / ``grok-home=DIR`` /
     ``claude-home=DIR`` override the program's --<provider>-home, ``api-key-env=VAR``
-    (anthropic/zai/openrouter/gemini/chat-completions) overrides the
-    provider's key variable. A reviewer built with an option carries a
+    (openai/anthropic/zai/openrouter/gemini/chat-completions) overrides the
+    provider's key variable; an openai reviewer on another variable has no
+    vector store search. A reviewer built with an option carries a
     ``+`` name suffix so logs tell the credentials apart.
 
     ``openai:<m>`` -> OpenAIReviewer reusing the shared
@@ -191,7 +201,7 @@ def _reviewer_on_account(
         raise SystemExit(f"--model {spec!r}: missing model name after {provider!r}:")
     cli_home = options.pop(f"{provider}-home", None) if provider in CLI_BACKENDS else None
     api_key_env = (options.pop("api-key-env", None)
-                   if provider in (*ANTHROPIC_ENDPOINTS, "gemini", "chat-completions") else None)
+                   if provider in (*ANTHROPIC_ENDPOINTS, "gemini", "chat-completions", "openai") else None)
     base_url = options.pop("base-url", None) if provider == "chat-completions" else None
     try:
         temperature = (float(options.pop("temperature"))
@@ -221,7 +231,7 @@ def _reviewer_on_account(
         reviewer = OpenAIReviewer(
             args, resources, model=model, role=role, effort=effort,
             max_output_tokens=max_output_tokens, service_tier=service_tier,
-            verbosity=verbosity,
+            verbosity=verbosity, api_key_env=api_key_env or OPENAI_API_KEY_ENV,
         )
     elif provider in (*ANTHROPIC_ENDPOINTS, "gemini", "chat-completions"):
         if provider == "gemini":

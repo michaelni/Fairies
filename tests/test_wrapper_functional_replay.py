@@ -178,6 +178,40 @@ class WrapperFunctionalReplayTests(unittest.TestCase):
                 self.assertNotIn("\uE201", output_obj["message"])
                 self.assertIn("Sources:", output_obj["message"])
 
+    def test_api_key_env_reviewer_runs_on_its_own_account(self) -> None:
+        fixture = json.loads(
+            (FIXTURE_DIR / "sample_multi_source_filecite.json").read_text(encoding="utf-8"))
+        clients: list[_FakeOpenAIClient] = []
+
+        def fake_openai_ctor(*, api_key: str, **extra_kwargs: object) -> _FakeOpenAIClient:
+            clients.append(_FakeOpenAIClient(fixture["response"], api_key=api_key, **extra_kwargs))
+            return clients[-1]
+
+        with (
+            mock.patch.object(wrapper, "OpenAI", side_effect=fake_openai_ctor),
+            mock.patch.object(wrapper, "load_api_key",
+                              side_effect={"OPENAI_API_KEY_2": "second-key"}.get),
+            mock.patch.object(wrapper, "upload_text_file", return_value="file-patch") as upload,
+            mock.patch.object(wrapper, "delete_uploaded_file") as delete,
+            mock.patch.object(wrapper, "find_repo_root", return_value=Path.cwd()),
+            mock.patch.object(wrapper, "get_all_repo_roots", return_value=[Path.cwd()]),
+            mock.patch.object(wrapper.sys, "argv", [
+                "pr_review_wrapper.py", "--no-source-bundle",
+                "--model", "openai:gpt-5.4:api-key-env=OPENAI_API_KEY_2"]),
+            mock.patch.object(wrapper.sys, "stdin",
+                              io.StringIO(json.dumps(fixture["wrapper_request"]))),
+            mock.patch.object(wrapper.sys, "stdout", io.StringIO()),
+        ):
+            self.assertEqual(0, wrapper.main())
+
+        second_account, = clients
+        self.assertEqual("second-key", second_account.api_key)
+        self.assertEqual(second_account, upload.call_args.args[0])
+        self.assertEqual(
+            {"type": "input_file", "file_id": "file-patch"},
+            second_account.responses.last_kwargs["input"][1]["content"][1])
+        delete.assert_called_once_with(second_account, "file-patch", verbose=False)
+
 
 class _MainPassReached(Exception):
     """Sentinel: control reached the main reviewer responses.create call."""

@@ -291,10 +291,13 @@ reviewer). Provider prefixes: `openai:`, `anthropic:`, `zai:`,
 `openrouter:` (any OpenRouter model id, e.g.
 `openrouter:stealth/space-bunny-alpha`, via `OPENROUTER_API_KEY`),
 `gemini:` (Google's Gemini API via `GEMINI_API_KEY`),
+`chat-completions:` (a server speaking the OpenAI Chat Completions API,
+e.g. a self-hosted model: `chat-completions:MODEL:base-url=URL`, with
+`:api-key-env=VAR` when it wants a key),
 `codex:`, `agy:`, `grok:`. Each reviewer gets its own isolated container shell; the
 model reviewers run concurrently (`--concurrency PROVIDER:COUNT` caps how
 many calls one provider gets at a time, across every fairy process on the
-machine). A local-GPU backend is TODO -- PRs very welcome.
+machine).
 
     ./pr_review_wrapper.py \
         --podman --shell-host fairy@HOST \

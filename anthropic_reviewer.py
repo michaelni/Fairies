@@ -44,16 +44,11 @@ import logging
 
 import httpx
 
-import concurrency
-from common import (LLM_HTTP_TIMEOUT_S, JsonObject, call_with_retry,
-                    dump_response_debug_artifacts, load_api_key)
-from llm_prompt import REVIEWER_ROLE
-from llm_review_api import (ReviewContext, Reviewer, RoleSpec, allowance_left, ensure_quota,
-                            quota_exhausted)
+from common import LLM_HTTP_TIMEOUT_S, JsonObject, load_api_key
+from llm_review_api import ReviewContext, quota_exhausted
 from anthropic_common import (ANTHROPIC_API_URL, MessagesError, is_quota_exhausted,
                               quota_reset_epoch, retryable)
-from shell_tool import abort_if_cancelled
-from tool_loop import Conversation, ToolCall, review_prompt, review_tools, run_tool_loop
+from tool_loop import Conversation, ToolCall, ToolLoopReviewer
 
 __all__ = [
     "ANTHROPIC_EFFORTS",
@@ -76,7 +71,7 @@ DEFAULT_ANTHROPIC_MAX_TOKENS = 16_000
 ANTHROPIC_EFFORTS = ("off", "low", "medium", "high", "xhigh", "max")
 
 
-class AnthropicReviewer(Reviewer):
+class AnthropicReviewer(ToolLoopReviewer):
     """One Anthropic Messages-API pass of a ``RoleSpec`` behind the shared
     interface.
 
@@ -90,8 +85,6 @@ class AnthropicReviewer(Reviewer):
     ``base_url`` + ``api_key_env`` select the backend (``ANTHROPIC_ENDPOINTS``):
     defaults reach Anthropic; pass z.ai's Anthropic endpoint + ``ZAI_API_KEY``
     for GLM.
-    ``name`` is the stable label recorded on the ``Review`` (e.g.
-    ``"anthropic:claude-opus-4"`` or ``"zai:glm-5.4"``).
 
     ``effort`` is an ``ANTHROPIC_EFFORTS`` name controlling extended
     thinking; ``None`` (default) sends no ``thinking`` parameter so the
@@ -104,38 +97,16 @@ class AnthropicReviewer(Reviewer):
     no ``display`` so the provider default applies.
     """
 
-    def __init__(
-        self,
-        model: str,
-        *,
-        name: str,
-        role: RoleSpec = REVIEWER_ROLE,
-        base_url: str = ANTHROPIC_API_URL,
-        api_key_env: str = "ANTHROPIC_API_KEY",
-        max_tokens: int = DEFAULT_ANTHROPIC_MAX_TOKENS,
-        max_tool_rounds: int = 0,
-        exec_timeout_s: float = 600.0,
-        effort: str | None = None,
-        reasoning_summary: str | None = None,
-        verbose: bool = False,
-        debug_dir: str | None = None,
-    ) -> None:
-        if effort is not None and effort not in ANTHROPIC_EFFORTS:
-            raise ValueError(
-                f"effort {effort!r} not in {ANTHROPIC_EFFORTS}"
-            )
-        self.model = model
-        self.name = name
-        self.role = role
+    efforts = ANTHROPIC_EFFORTS
+    api_call = "messages.create"
+    api_key_env = "ANTHROPIC_API_KEY"
+
+    def __init__(self, model: str, *, base_url: str = ANTHROPIC_API_URL,
+                 max_tokens: int = DEFAULT_ANTHROPIC_MAX_TOKENS,
+                 **tool_loop_reviewer_args: object) -> None:
+        super().__init__(model, **tool_loop_reviewer_args)
         self.base_url = base_url
-        self.api_key_env = api_key_env
         self.max_tokens = max_tokens
-        self.max_tool_rounds = max_tool_rounds
-        self.exec_timeout_s = exec_timeout_s
-        self.effort = effort
-        self.reasoning_summary = reasoning_summary
-        self.verbose = verbose
-        self.debug_dir = debug_dir
 
     def _client(self) -> httpx.Client:
         api_key = load_api_key(self.api_key_env)
@@ -149,15 +120,9 @@ class AnthropicReviewer(Reviewer):
         """The ``account_log`` key of the key variable's account."""
         return f"{self.name.partition(':')[0]}/{self.api_key_env}"
 
-    def run(self, ctx: ReviewContext) -> dict[str, object]:
-        ensure_quota(self.quota_key, self.allowance_limit)
-        system, texts = review_prompt(self.role, ctx, vendor="anthropic", model=self.model)
-        conversation = _Conversation(self, ctx, system, texts, review_tools(self.role, ctx))
-        result = run_tool_loop(conversation, self.role, ctx, what="messages.create",
-                               max_tool_rounds=self.max_tool_rounds,
-                               exec_timeout_s=self.exec_timeout_s)
-        allowance_left(self.quota_key, self.allowance_limit)
-        return result
+    def conversation(self, ctx: ReviewContext, system: str, texts: list[str],
+                     tools: list[JsonObject]) -> Conversation:
+        return _Conversation(self, ctx, system, texts, tools)
 
 
 class _Conversation(Conversation):
@@ -175,7 +140,6 @@ class _Conversation(Conversation):
         self.messages: list[JsonObject] = [
             {"role": "user", "content": [{"type": "text", "text": t} for t in texts]},
         ]
-        self.conv_path: str | None = None
 
     def send(self) -> list[ToolCall]:
         reviewer = self.reviewer
@@ -219,15 +183,7 @@ class _Conversation(Conversation):
                 raise MessagesError(error if isinstance(error, dict) else {"message": response.text[:2000]})
             return body
 
-        abort_if_cancelled()
-        with concurrency.slot(reviewer.name.partition(":")[0]):
-            response = call_with_retry(post, retryable=retryable, what="messages")
-        if reviewer.debug_dir:
-            self.conv_path = dump_response_debug_artifacts(
-                response, request_kwargs, wrapper_request=self.ctx.request,
-                debug_dir=reviewer.debug_dir, verbose=reviewer.verbose,
-                conversation=self.conv_path,
-            ) or self.conv_path
+        response = reviewer.send(self, self.ctx, request_kwargs, post, retryable)
         # The Messages API requires the prior assistant turn to be replayed
         # before the matching tool_results, thinking blocks unmodified
         # (signature included); see the Messages API extended thinking

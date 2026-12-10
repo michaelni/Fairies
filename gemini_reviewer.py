@@ -41,14 +41,9 @@ import logging
 
 import httpx
 
-import concurrency
-from common import (LLM_HTTP_TIMEOUT_S, JsonObject, call_with_retry,
-                    dump_response_debug_artifacts, load_api_key)
-from llm_prompt import REVIEWER_ROLE
-from llm_review_api import (ProviderTurnFailed, ReviewContext, Reviewer, RoleSpec,
-                            allowance_left, ensure_quota, quota_exhausted)
-from shell_tool import abort_if_cancelled
-from tool_loop import Conversation, ToolCall, review_prompt, review_tools, run_tool_loop
+from common import LLM_HTTP_TIMEOUT_S, JsonObject, load_api_key
+from llm_review_api import ProviderTurnFailed, ReviewContext, quota_exhausted
+from tool_loop import Conversation, ToolCall, ToolLoopReviewer
 
 __all__ = [
     "GEMINI_EFFORTS",
@@ -76,41 +71,17 @@ def _retryable(exc: Exception) -> bool:
             and exc.response.status_code in (429, 500, 502, 503, 504))
 
 
-class GeminiReviewer(Reviewer):
+class GeminiReviewer(ToolLoopReviewer):
     """One Gemini API pass of a ``RoleSpec`` behind the shared interface.
 
     ``effort`` is a ``GEMINI_EFFORTS`` thinking level; ``None`` keeps the
     model default. ``reasoning_summary`` ``concise`` / ``detailed`` asks
-    for thought summaries. ``name`` is the label recorded on the
-    ``Review`` (e.g. ``"gemini:gemini-3.8-flash"``).
+    for thought summaries.
     """
 
-    def __init__(
-        self,
-        model: str,
-        *,
-        name: str,
-        role: RoleSpec = REVIEWER_ROLE,
-        api_key_env: str = "GEMINI_API_KEY",
-        max_tool_rounds: int = 0,
-        exec_timeout_s: float = 600.0,
-        effort: str | None = None,
-        reasoning_summary: str | None = None,
-        verbose: bool = False,
-        debug_dir: str | None = None,
-    ) -> None:
-        if effort is not None and effort not in GEMINI_EFFORTS:
-            raise ValueError(f"effort {effort!r} not in {GEMINI_EFFORTS}")
-        self.model = model
-        self.name = name
-        self.role = role
-        self.api_key_env = api_key_env
-        self.max_tool_rounds = max_tool_rounds
-        self.exec_timeout_s = exec_timeout_s
-        self.effort = effort
-        self.reasoning_summary = reasoning_summary
-        self.verbose = verbose
-        self.debug_dir = debug_dir
+    efforts = GEMINI_EFFORTS
+    api_call = "generate_content"
+    api_key_env = "GEMINI_API_KEY"
 
     def _client(self) -> httpx.Client:
         api_key = load_api_key(self.api_key_env)
@@ -123,15 +94,9 @@ class GeminiReviewer(Reviewer):
         """The ``account_log`` key of the key variable's per-model quota."""
         return f"gemini/{self.api_key_env}/{self.model}"
 
-    def run(self, ctx: ReviewContext) -> dict[str, object]:
-        ensure_quota(self.quota_key, self.allowance_limit)
-        system, texts = review_prompt(self.role, ctx, vendor="gemini", model=self.model)
-        conversation = _Conversation(self, ctx, system, texts, review_tools(self.role, ctx))
-        result = run_tool_loop(conversation, self.role, ctx, what="generate_content",
-                               max_tool_rounds=self.max_tool_rounds,
-                               exec_timeout_s=self.exec_timeout_s)
-        allowance_left(self.quota_key, self.allowance_limit)
-        return result
+    def conversation(self, ctx: ReviewContext, system: str, texts: list[str],
+                     tools: list[JsonObject]) -> Conversation:
+        return _Conversation(self, ctx, system, texts, tools)
 
 
 class _Conversation(Conversation):
@@ -153,7 +118,6 @@ class _Conversation(Conversation):
         }
         self.contents: list[JsonObject] = [
             {"role": "user", "parts": [{"text": t} for t in texts]}]
-        self.conv_path: str | None = None
 
     def send(self) -> list[ToolCall]:
         reviewer = self.reviewer
@@ -178,19 +142,12 @@ class _Conversation(Conversation):
                         allowance_limit=reviewer.allowance_limit)
             return response.raise_for_status().json()
 
-        abort_if_cancelled()
-        with concurrency.slot(reviewer.name.partition(":")[0]):
-            response = call_with_retry(post, retryable=_retryable, what="generate_content")
+        response = reviewer.send(self, self.ctx, {"model": reviewer.model, **body}, post,
+                                 _retryable)
         usage = response.get("usageMetadata", {})
         logger.info("generate_content usage prompt=%s cached=%s output=%s thoughts=%s",
                     usage.get("promptTokenCount"), usage.get("cachedContentTokenCount"),
                     usage.get("candidatesTokenCount"), usage.get("thoughtsTokenCount"))
-        if reviewer.debug_dir:
-            self.conv_path = dump_response_debug_artifacts(
-                response, {"model": reviewer.model, **body},
-                wrapper_request=self.ctx.request, debug_dir=reviewer.debug_dir,
-                verbose=reviewer.verbose, conversation=self.conv_path,
-            ) or self.conv_path
         candidate = (response.get("candidates") or [{}])[0]
         content = candidate.get("content") or {}
         if not content.get("parts"):

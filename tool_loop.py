@@ -31,11 +31,13 @@ The submit_review / shell tool loop shared by the reviewers that drive a
 chat API one turn at a time (Anthropic / GLM, Gemini).
 
 What belongs here: the provider-neutral loop -- prompt assembly, shell
-dispatch, the submit_review nudge and the tool-round cap -- and the
-``Conversation`` interface each provider implements to plug into it.
+dispatch, the submit_review nudge and the tool-round cap -- and what a
+provider implements to plug into it: the ``Conversation`` interface and
+the ``ToolLoopReviewer`` base.
 
-What does NOT belong: any provider's request/response encoding, retries
-or client setup (those stay in the ``*_reviewer`` modules).
+What does NOT belong: any provider's request/response encoding, which
+of its failures are retried or client setup (those stay in the
+``*_reviewer`` modules).
 """
 
 from __future__ import annotations
@@ -43,17 +45,21 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from typing import Callable
 
-from common import JsonObject
-from llm_prompt import generate_llm_prompt
-from llm_review_api import BadModelOutput, ReviewContext, RoleSpec
+import concurrency
+from common import JsonObject, call_with_retry, dump_response_debug_artifacts
+from llm_prompt import REVIEWER_ROLE, generate_llm_prompt
+from llm_review_api import (BadModelOutput, ReviewContext, Reviewer, RoleSpec, allowance_left,
+                            ensure_quota)
 from shell_bridge_client import SHELL_TOOL_NAME
-from shell_tool import build_shell_tool_schema, exec_machine_call
+from shell_tool import abort_if_cancelled, build_shell_tool_schema, exec_machine_call
 
 __all__ = [
     "SUBMIT_REVIEW",
     "Conversation",
     "ToolCall",
+    "ToolLoopReviewer",
     "review_prompt",
     "review_tools",
     "run_tool_loop",
@@ -72,7 +78,13 @@ class ToolCall:
 
 
 class Conversation(ABC):
-    """One review pass's chat history on one provider."""
+    """One review pass's chat history on one provider.
+
+    debug_dump_path: the file its requests are dumped to, None before
+                     the first dump
+    """
+
+    debug_dump_path: str | None = None
 
     @abstractmethod
     def send(self) -> list[ToolCall]:
@@ -187,3 +199,85 @@ def run_tool_loop(conversation: Conversation, role: RoleSpec, ctx: ReviewContext
                 else:
                     results.append((call, {"error": f"unsupported tool {call.name!r}"}, True))
             conversation.add_tool_results(results)
+
+
+class ToolLoopReviewer(Reviewer):
+    """A ``Reviewer`` running its role through ``run_tool_loop``.
+
+    A backend sets
+    efforts:     the ``effort`` values it takes
+    api_call:    its API call, as logs and errors name it
+    api_key_env: the variable its API key is read from by default
+    and implements ``conversation``.
+
+    ``name`` is the label recorded on the ``Review``, e.g.
+    ``"zai:glm-5.4"``. ``effort`` None keeps the provider default.
+    ``reasoning_summary`` takes --reasoning-summary's vocabulary.
+    """
+
+    efforts: tuple[str, ...]
+    api_call: str
+    api_key_env: str
+
+    def __init__(
+        self,
+        model: str,
+        *,
+        name: str,
+        role: RoleSpec = REVIEWER_ROLE,
+        api_key_env: str | None = None,
+        max_tool_rounds: int = 0,
+        exec_timeout_s: float = 600.0,
+        effort: str | None = None,
+        reasoning_summary: str | None = None,
+        verbose: bool = False,
+        debug_dir: str | None = None,
+    ) -> None:
+        if effort is not None and effort not in self.efforts:
+            raise ValueError(f"effort {effort!r} not in {self.efforts}")
+        self.model = model
+        self.name = name
+        self.role = role
+        if api_key_env:
+            self.api_key_env = api_key_env
+        self.max_tool_rounds = max_tool_rounds
+        self.exec_timeout_s = exec_timeout_s
+        self.effort = effort
+        self.reasoning_summary = reasoning_summary
+        self.verbose = verbose
+        self.debug_dir = debug_dir
+
+    @abstractmethod
+    def conversation(self, ctx: ReviewContext, system: str, texts: list[str],
+                     tools: list[JsonObject]) -> Conversation:
+        """The chat of one pass: ``system`` and ``texts`` are
+        ``review_prompt``'s, ``tools`` are ``review_tools``'."""
+
+    def run(self, ctx: ReviewContext) -> dict[str, object]:
+        ensure_quota(self.quota_key, self.allowance_limit)
+        system, texts = review_prompt(self.role, ctx, vendor=self.name.partition(":")[0],
+                                      model=self.model)
+        result = run_tool_loop(
+            self.conversation(ctx, system, texts, review_tools(self.role, ctx)),
+            self.role, ctx, what=self.api_call, max_tool_rounds=self.max_tool_rounds,
+            exec_timeout_s=self.exec_timeout_s)
+        allowance_left(self.quota_key, self.allowance_limit)
+        return result
+
+    def send(self, conversation: Conversation, ctx: ReviewContext, request: JsonObject,
+             post: Callable[[], JsonObject],
+             retryable: Callable[[Exception], bool]) -> JsonObject:
+        """Return ``post()``, the provider's reply to ``request``.
+
+        The call holds the provider's concurrency slot, is retried on the
+        exceptions ``retryable`` accepts and is dumped to ``debug_dir``.
+        """
+        abort_if_cancelled()
+        with concurrency.slot(self.name.partition(":")[0]):
+            response = call_with_retry(post, retryable=retryable, what=self.api_call)
+        if self.debug_dir:
+            conversation.debug_dump_path = dump_response_debug_artifacts(
+                response, request, wrapper_request=ctx.request, debug_dir=self.debug_dir,
+                verbose=self.verbose, conversation=conversation.debug_dump_path,
+            ) or conversation.debug_dump_path
+        return response

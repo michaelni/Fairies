@@ -3,6 +3,7 @@
 # tools/redact.py reports what only this list allowed.
 
 # ---- whole files the tests read as-is -------------------------------
+path:tests/fixtures/chat_completions/
 path:tests/fixtures/ci_log/
 path:tests/fixtures/gemini/
 path:tests/fixtures/github/

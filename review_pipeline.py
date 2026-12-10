@@ -135,25 +135,30 @@ def _reviewer_on_account(
     one spec can name e.g. the same codex model on a different login:
     ``codex-home=DIR`` / ``agy-home=DIR`` / ``grok-home=DIR`` /
     ``claude-home=DIR`` override the program's --<provider>-home, ``api-key-env=VAR``
-    (anthropic/zai/openrouter/gemini) overrides the provider's key
-    variable. A reviewer built with an option carries a ``+`` name suffix
-    so logs tell the credentials apart.
+    (anthropic/zai/openrouter/gemini/chat-completions) overrides the
+    provider's key variable. A reviewer built with an option carries a
+    ``+`` name suffix so logs tell the credentials apart.
 
     ``openai:<m>`` -> OpenAIReviewer reusing the shared
     OpenAI resources (``resources`` must not be None for this provider).
     ``anthropic:<m>`` -> AnthropicReviewer; ``zai:<m>`` / ``openrouter:<m>``
     -> AnthropicReviewer pointed at that vendor's Anthropic-compatible
     endpoint (``ANTHROPIC_ENDPOINTS``). ``gemini:<m>`` -> GeminiReviewer
-    on Google's Gemini API (``GEMINI_API_KEY``). ``codex:<m>`` ->
+    on Google's Gemini API (``GEMINI_API_KEY``).
+    ``chat-completions:<m>:base-url=URL`` -> ChatCompletionsReviewer on the
+    server whose OpenAI Chat Completions API root is URL, without a key
+    unless ``api-key-env`` names one. ``codex:<m>`` ->
     CodexReviewer driving the pinned codex CLI, ``agy:<m>`` ->
     AgyReviewer driving the pinned Antigravity CLI, ``grok:<m>`` ->
     GrokReviewer driving the pinned Grok Build CLI, ``claude:<m>`` ->
-    ClaudeReviewer driving the pinned Claude Code CLI. The Anthropic and
-    Gemini modules are imported only when actually requested.
+    ClaudeReviewer driving the pinned Claude Code CLI. The Anthropic,
+    Gemini and Chat Completions modules are imported only when actually
+    requested.
 
     ``@effort`` sets that reviewer's effort: an OpenAI reasoning effort,
     an Anthropic/GLM thinking effort (``ANTHROPIC_EFFORTS``), a Gemini
-    thinking level (``GEMINI_EFFORTS``), a codex
+    thinking level (``GEMINI_EFFORTS``), a chat-completions
+    ``reasoning_effort`` (``CHAT_COMPLETIONS_EFFORTS``), a codex
     ``model_reasoning_effort`` (``CODEX_EFFORTS``), an agy ``--effort``
     (``AGY_EFFORTS``), a grok ``--effort`` (``GROK_EFFORTS``) or a claude
     ``--effort`` (``CLAUDE_EFFORTS``). When the
@@ -178,13 +183,14 @@ def _reviewer_on_account(
     provider, sep, model = spec_body.partition(":")
     if not sep:
         raise SystemExit(
-            f"--model {spec!r}: missing provider prefix (use openai:/anthropic:/zai:/openrouter:/gemini:/codex:/agy:/grok:/claude:)"
+            f"--model {spec!r}: missing provider prefix (use openai:/anthropic:/zai:/openrouter:/gemini:/chat-completions:/codex:/agy:/grok:/claude:)"
         )
     if not model:
         raise SystemExit(f"--model {spec!r}: missing model name after {provider!r}:")
     cli_home = options.pop(f"{provider}-home", None) if provider in CLI_BACKENDS else None
     api_key_env = (options.pop("api-key-env", None)
-                   if provider in ANTHROPIC_ENDPOINTS or provider == "gemini" else None)
+                   if provider in (*ANTHROPIC_ENDPOINTS, "gemini", "chat-completions") else None)
+    base_url = options.pop("base-url", None) if provider == "chat-completions" else None
     try:
         allowance_limit = float(options.pop("allowance-limit", 1))
     except ValueError as exc:
@@ -208,10 +214,15 @@ def _reviewer_on_account(
             max_output_tokens=max_output_tokens, service_tier=service_tier,
             verbosity=verbosity,
         )
-    elif provider in ANTHROPIC_ENDPOINTS or provider == "gemini":
+    elif provider in (*ANTHROPIC_ENDPOINTS, "gemini", "chat-completions"):
         if provider == "gemini":
             from gemini_reviewer import GeminiReviewer as reviewer_class
             endpoint = {}
+        elif provider == "chat-completions":
+            if not base_url:
+                raise SystemExit(f"--model {spec!r}: chat-completions requires :base-url=URL")
+            from chat_completions_reviewer import ChatCompletionsReviewer as reviewer_class
+            endpoint = {"base_url": base_url}
         else:
             from anthropic_reviewer import AnthropicReviewer as reviewer_class
             base_url, default_api_key_env = ANTHROPIC_ENDPOINTS[provider]
@@ -272,7 +283,7 @@ def _reviewer_on_account(
         except ValueError as exc:  # invalid @effort suffix
             raise SystemExit(f"--model {spec!r}: {exc}")
     else:
-        raise SystemExit(f"--model {spec!r}: unknown provider {provider!r} (use openai/anthropic/zai/openrouter/gemini/codex/agy/grok/claude)")
+        raise SystemExit(f"--model {spec!r}: unknown provider {provider!r} (use openai/anthropic/zai/openrouter/gemini/chat-completions/codex/agy/grok/claude)")
     reviewer.allowance_limit = allowance_limit
     reviewer.peak_hours = peak_hours
     return reviewer

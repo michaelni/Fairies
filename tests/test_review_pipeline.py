@@ -65,6 +65,7 @@ import workset  # noqa: E402
 from openai_reviewer import OpenAIReviewer  # noqa: E402
 from anthropic_reviewer import AnthropicReviewer  # noqa: E402
 from gemini_reviewer import GeminiReviewer  # noqa: E402
+from chat_completions_reviewer import ChatCompletionsReviewer  # noqa: E402
 
 
 def _ctx() -> ReviewContext:
@@ -216,6 +217,26 @@ class MakeReviewerTests(unittest.TestCase):
         self.assertEqual("gemini:gemini-3.8-flash", r.name)
         self.assertEqual("high", r.effort)
         self.assertEqual("GEMINI_API_KEY", r.api_key_env)
+
+    def test_chat_completions_as_alternate_account(self) -> None:
+        r = review_pipeline.make_reviewer(
+            "zai:glm-5.3|chat-completions:GLM-5.3-EXL3@max"
+            ":base-url=https://192.0.2.1:8444/v1:api-key-env=CLUSTER_API_KEY",
+            args=_args(), resources=None, role=REVIEWER_ROLE, verbose=False)
+        self.assertIsInstance(r, AnthropicReviewer)
+        cluster, = r.alternates
+        self.assertIsInstance(cluster, ChatCompletionsReviewer)
+        self.assertEqual("chat-completions:GLM-5.3-EXL3+CLUSTER_API_KEY", cluster.name)
+        self.assertEqual("https://192.0.2.1:8444/v1", cluster.base_url)
+        self.assertEqual("CLUSTER_API_KEY", cluster.api_key_env)
+        self.assertEqual("max", cluster.effort)
+        self.assertIsNone(cluster.quota_key)
+
+    def test_chat_completions_requires_base_url(self) -> None:
+        with self.assertRaisesRegex(SystemExit, "base-url"):
+            review_pipeline.make_reviewer(
+                "chat-completions:GLM-5.3-EXL3", args=_args(), resources=None,
+                role=REVIEWER_ROLE, verbose=False)
 
     def test_anthropic_provider(self) -> None:
         r = review_pipeline.make_reviewer("anthropic:claude-opus-4", args=_args(), resources=None, role=COMBINER_ROLE, verbose=False)

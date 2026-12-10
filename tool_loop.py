@@ -28,7 +28,7 @@
  */
 
 The submit_review / shell tool loop shared by the reviewers that drive a
-chat API one turn at a time (Anthropic / GLM, Gemini).
+chat API one turn at a time (Anthropic / GLM, Gemini, Chat Completions).
 
 What belongs here: the provider-neutral loop -- prompt assembly, shell
 dispatch, the submit_review nudge and the tool-round cap -- and what a
@@ -207,7 +207,8 @@ class ToolLoopReviewer(Reviewer):
     A backend sets
     efforts:     the ``effort`` values it takes
     api_call:    its API call, as logs and errors name it
-    api_key_env: the variable its API key is read from by default
+    api_key_env: the variable its API key is read from by default, None
+                 without a key
     and implements ``conversation``.
 
     ``name`` is the label recorded on the ``Review``, e.g.
@@ -217,7 +218,7 @@ class ToolLoopReviewer(Reviewer):
 
     efforts: tuple[str, ...]
     api_call: str
-    api_key_env: str
+    api_key_env: str | None
 
     def __init__(
         self,
@@ -254,14 +255,16 @@ class ToolLoopReviewer(Reviewer):
         ``review_prompt``'s, ``tools`` are ``review_tools``'."""
 
     def run(self, ctx: ReviewContext) -> dict[str, object]:
-        ensure_quota(self.quota_key, self.allowance_limit)
+        if self.quota_key:
+            ensure_quota(self.quota_key, self.allowance_limit)
         system, texts = review_prompt(self.role, ctx, vendor=self.name.partition(":")[0],
                                       model=self.model)
         result = run_tool_loop(
             self.conversation(ctx, system, texts, review_tools(self.role, ctx)),
             self.role, ctx, what=self.api_call, max_tool_rounds=self.max_tool_rounds,
             exec_timeout_s=self.exec_timeout_s)
-        allowance_left(self.quota_key, self.allowance_limit)
+        if self.quota_key:
+            allowance_left(self.quota_key, self.allowance_limit)
         return result
 
     def send(self, conversation: Conversation, ctx: ReviewContext, request: JsonObject,

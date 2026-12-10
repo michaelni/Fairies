@@ -1448,6 +1448,7 @@ def main() -> int:
         logging.getLogger("anthropic_reviewer"),
         logging.getLogger("tool_loop"),
         logging.getLogger("gemini_reviewer"),
+        logging.getLogger("chat_completions_reviewer"),
         logging.getLogger("codex_catalog"),
         logging.getLogger("cli_container"),
         logging.getLogger("cli_reviewer"),

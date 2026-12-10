@@ -74,39 +74,32 @@ class UsableAtTests(unittest.TestCase):
             with self.subTest(log=log, limit=limit):
                 self.assertEqual(0, usable_at(log, limit))
 
-    def test_an_account_over_its_limit_is_tried_again_before_its_reset(self) -> None:
-        for uses, hold in ((1, 15 * MINUTE), (2, 30 * MINUTE), (5, 4 * HOUR),
-                           (6, 5 * HOUR), (40, 5 * HOUR)):
-            for remaining, limit in ((0.1, 0.9), (0.0, 1.0)):
-                with self.subTest(uses=uses, limit=limit):
+    def test_an_account_over_its_limit_with_allowance_left_is_held_to_its_reset(self) -> None:
+        for uses in (1, 2, 40):
+            for resets_in, hold in ((5 * HOUR, 5 * HOUR), (WEEK, WEEK),
+                                    (None, 12 * HOUR), (-HOUR, 12 * HOUR)):
+                with self.subTest(uses=uses, resets_in=resets_in):
                     self.assertEqual(NOW + hold, usable_at(
-                        (_use(remaining, resets_in=5 * HOUR),) * uses, limit))
+                        (_use(0.1, resets_in=resets_in),) * uses, 0.9))
+
+    def test_an_account_with_nothing_left_is_held_12_hours_or_to_its_reset(self) -> None:
+        for uses in (1, 2, 40):
+            for resets_in, hold in ((None, 12 * HOUR), (WEEK, 12 * HOUR),
+                                    (5 * HOUR, 5 * HOUR)):
+                with self.subTest(uses=uses, resets_in=resets_in):
+                    self.assertEqual(NOW + hold, usable_at(
+                        (_use(0.0, resets_in=resets_in),) * uses, 1.0))
 
     def test_a_limit_above_1_holds_only_a_refused_account(self) -> None:
         spent = _use(0.0, resets_in=5 * HOUR)
         refused = spent.model_copy(update={"error": "plan usage limit reached"})
         self.assertEqual(0, usable_at((spent,) * 3, 1.5))
         self.assertEqual(0, usable_at((refused, spent), 1.5))
-        self.assertEqual(NOW + 30 * MINUTE, usable_at((spent, refused, refused), 1.5))
+        self.assertEqual(NOW + 5 * HOUR, usable_at((spent, refused, refused), 1.5))
 
     def test_a_reset_within_15_minutes_is_not_tried_before_them(self) -> None:
         self.assertEqual(NOW + 15 * MINUTE,
                          usable_at((_use(0.0), _use(0.0, resets_in=MINUTE)), 1.0))
-
-    def test_without_a_reset_the_hold_doubles_per_use_over_the_limit(self) -> None:
-        for uses, hold in ((1, 15 * MINUTE), (2, 30 * MINUTE), (5, 4 * HOUR),
-                           (40, 12 * HOUR)):
-            with self.subTest(uses=uses):
-                self.assertEqual(NOW + hold, usable_at((_use(0.0),) * uses, 1.0))
-        self.assertEqual(NOW + WEEK, usable_at((_use(0.07),) * 40, 0.9))
-
-    def test_a_use_within_the_limit_ends_the_doubling(self) -> None:
-        self.assertEqual(NOW + 15 * MINUTE,
-                         usable_at((_use(0.0), _use(0.0), _use(0.5), _use(0.0)), 1.0))
-
-    def test_a_reset_that_passed_leaves_the_doubling(self) -> None:
-        self.assertEqual(NOW + 30 * MINUTE,
-                         usable_at((_use(0.0), _use(0.0, resets_in=-HOUR)), 1.0))
 
 
 def _utc(day: int, hour: int, minute: int = 0) -> float:

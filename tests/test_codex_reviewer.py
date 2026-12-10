@@ -482,7 +482,7 @@ class CodexReviewerRunTests(unittest.TestCase):
         self._run(reviewer=reviewer)
         with self.assertRaisesRegex(QuotaExhausted, "48% of its allowance left") as held:
             self._run(reviewer=reviewer)
-        self.assertAlmostEqual(time.time() + 15 * 60, held.exception.due_at, delta=5)
+        self.assertAlmostEqual(time.time() + 7 * 24 * 3600, held.exception.due_at, delta=5)
         self.assertEqual([], self.container.run_cmds)
 
     def test_a_limit_above_1_uses_a_spent_account_until_it_is_refused(self) -> None:
@@ -499,7 +499,7 @@ class CodexReviewerRunTests(unittest.TestCase):
         self.container.run_cmds.clear()
         with self.assertRaisesRegex(QuotaExhausted, "is held") as held:
             self._run(reviewer=reviewer)
-        self.assertAlmostEqual(time.time() + 15 * 60, held.exception.due_at, delta=5)
+        self.assertAlmostEqual(time.time() + 12 * 3600, held.exception.due_at, delta=5)
         self.assertEqual([], self.container.run_cmds)
 
     def test_the_longer_of_two_usage_windows_counts(self) -> None:

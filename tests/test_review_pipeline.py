@@ -990,10 +990,10 @@ class TurnRetryFallbackTests(unittest.TestCase):
         day = 20 * 365 * 86400
         for hour, due_hour, error in (
                 (7, 10, "^no provider call: zai:glm is in its peak hours$"),
-                (9.9, 10.4, "^BACKOFF, .*plan usage limit reached$")):
+                (9.9, 21.9, "^BACKOFF, .*plan usage limit reached$")):
             with self.subTest(hour=hour), \
                     mock.patch.object(time, "time", return_value=day + hour * 3600):
-                quota_exhausted("zai/key", "plan usage limit reached")
+                quota_exhausted("zai/key", "plan usage limit reached", day + 7.5 * 3600)
                 with self.assertRaisesRegex(QuotaExhausted, error) as caught:
                     review_with_turn_retries(primary, _ctx(), attempts=4)
                 self.assertAlmostEqual(day + due_hour * 3600, caught.exception.due_at)
@@ -1007,7 +1007,7 @@ class TurnRetryFallbackTests(unittest.TestCase):
         with self.assertRaises(QuotaExhausted) as caught, \
                 self.assertLogs("llm_review_api", level="WARNING"):
             review_with_turn_retries(primary, _ctx(), attempts=4)
-        self.assertAlmostEqual(time.time() + 900, caught.exception.due_at, delta=2)
+        self.assertAlmostEqual(time.time() + 7200, caught.exception.due_at, delta=2)
         self.assertRegex(str(caught.exception),
                          "^codex:sol\\+second: quota exhausted; BACKOFF, no provider "
                          "call: codex:sol is held .*plan usage limit reached$")

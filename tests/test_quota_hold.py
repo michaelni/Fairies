@@ -51,7 +51,7 @@ from llm_review_api import (QuotaExhausted, allowance_left,  # noqa: E402
                             ensure_quota, quota_exhausted)
 from test_account_log import isolate  # noqa: E402
 
-MINUTE = 60
+MINUTE, HOUR = 60, 3600
 
 
 class QuotaHoldTests(unittest.TestCase):
@@ -62,7 +62,7 @@ class QuotaHoldTests(unittest.TestCase):
         ensure_quota("codex/home")
         exc = quota_exhausted("codex/home", "plan usage limit reached")
         self.assertEqual("plan usage limit reached", str(exc))
-        self.assertAlmostEqual(time.time() + 15 * MINUTE, exc.due_at, delta=2)
+        self.assertAlmostEqual(time.time() + 12 * HOUR, exc.due_at, delta=2)
         with self.assertRaises(QuotaExhausted) as held:
             ensure_quota("codex/home")
         self.assertAlmostEqual(exc.due_at, held.exception.due_at, delta=2)
@@ -85,17 +85,17 @@ class QuotaHoldTests(unittest.TestCase):
         for _ in range(4):
             quota_exhausted("grok/home", "402 Payment Required")
         self.assertEqual(1, len(account_log.read("grok/home")))
-        self.assertAlmostEqual(time.time() + 15 * MINUTE,
+        self.assertAlmostEqual(time.time() + 12 * HOUR,
                                quota_exhausted("grok/home", "402").due_at, delta=2)
 
-    def test_a_repeat_after_the_hold_doubles_it(self) -> None:
+    def test_a_repeat_after_the_hold_holds_as_long_again(self) -> None:
         with mock.patch.object(llm_review_api.time, "time",
-                               return_value=time.time() - 15 * MINUTE - 1):
+                               return_value=time.time() - 12 * HOUR - 1):
             quota_exhausted("grok/home", "402 Payment Required")
         ensure_quota("grok/home")
         exc = quota_exhausted("grok/home", "402 Payment Required")
         self.assertEqual(2, len(account_log.read("grok/home")))
-        self.assertAlmostEqual(time.time() + 30 * MINUTE, exc.due_at, delta=2)
+        self.assertAlmostEqual(time.time() + 12 * HOUR, exc.due_at, delta=2)
         with self.assertRaises(QuotaExhausted) as held:
             ensure_quota("grok/home")
         self.assertAlmostEqual(exc.due_at, held.exception.due_at, delta=2)
@@ -112,14 +112,14 @@ class QuotaHoldTests(unittest.TestCase):
         allowance_left("codex/home", 0.9, 0.08, reset)
         with self.assertRaisesRegex(QuotaExhausted, "8% of its allowance left") as held:
             ensure_quota("codex/home", 0.9)
-        self.assertAlmostEqual(time.time() + 15 * MINUTE, held.exception.due_at, delta=2)
+        self.assertEqual(reset, held.exception.due_at)
         ensure_quota("codex/home")
 
     def test_an_exhaustion_of_an_account_held_at_its_limit_is_not_counted_again(self) -> None:
         allowance_left("codex/home", 0.9, 0.08)
         exc = quota_exhausted("codex/home", "plan usage limit reached", allowance_limit=0.9)
         self.assertEqual(1, len(account_log.read("codex/home")))
-        self.assertAlmostEqual(time.time() + 15 * MINUTE, exc.due_at, delta=2)
+        self.assertAlmostEqual(time.time() + 12 * HOUR, exc.due_at, delta=2)
 
 
 if __name__ == "__main__":

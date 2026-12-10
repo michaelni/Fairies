@@ -41,7 +41,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from enum import IntEnum
-from itertools import takewhile
 from typing import Sequence
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -152,21 +151,22 @@ def usable_at(log: Sequence[Attempt], allowance_limit: float) -> float:
     """The epoch second from which the account of ``log`` may be used
     again, 0 while it is within ``allowance_limit`` and was not refused.
 
-    An account over its limit is held 15 minutes, doubled for every use
-    in a row that left it over the limit up to a week, 12 hours when no
-    allowance is left, but once past 15 minutes not beyond the reset of
-    its allowance: the provider may reset it earlier than it said.
+    An account over its limit with allowance left is held until the
+    reset of its allowance, 12 hours when its provider named none. One
+    with none left is held 12 hours, but once past 15 minutes not beyond
+    the reset: the provider may reset it earlier than it said.
     """
-    over_limit = len(list(takewhile(
-        lambda attempt: attempt.error or attempt.remaining_allowance is not None
-        and 1 - attempt.remaining_allowance >= allowance_limit, reversed(log))))
-    if not over_limit:
+    if not log:
         return 0
     last = log[-1]
-    held_until = last.time + min(15 * 60 * 2 ** (over_limit - 1),
-                                 (7 * 24 if last.remaining_allowance else 12) * 3600)
+    if not (last.error or last.remaining_allowance is not None
+            and 1 - last.remaining_allowance >= allowance_limit):
+        return 0
+    held_until = last.time + 12 * 3600
     if last.allowance_resets_at is None or last.allowance_resets_at <= last.time:
         return held_until
+    if last.remaining_allowance:
+        return last.allowance_resets_at
     return min(held_until, max(last.allowance_resets_at, last.time + 15 * 60))
 
 

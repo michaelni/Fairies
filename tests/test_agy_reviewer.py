@@ -315,7 +315,7 @@ class AgyReviewerRunTests(unittest.TestCase):
             self._run(reviewer=reviewer, stdout=_result_event(json.dumps(envelope)),
                       returncode=1,
                       usage=_usage_with("gemini-weekly", 0, "2099-10-05T02:49:45Z"))
-        self.assertAlmostEqual(time.time() + 15 * 60, caught.exception.due_at, delta=5)
+        self.assertAlmostEqual(time.time() + 12 * 3600, caught.exception.due_at, delta=5)
         self.assertEqual([], self._poisoned_after(
             QuotaExhausted, reviewer=reviewer, stdout="", returncode=1))
         self.assertEqual([], self.container.run_cmds)

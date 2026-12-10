@@ -251,7 +251,7 @@ class ClaudeReviewerRunTests(unittest.TestCase):
         with self.assertRaisesRegex(QuotaExhausted, "rate limit rejected") as caught:
             self._run(reviewer=reviewer, stdout=_REJECTED_RATE_LIMIT + _EXECUTION_ERROR,
                       returncode=1)
-        self.assertAlmostEqual(time.time() + 15 * 60, caught.exception.due_at, delta=5)
+        self.assertAlmostEqual(time.time() + 12 * 3600, caught.exception.due_at, delta=5)
         self.assertEqual([], self._poisoned_after(
             QuotaExhausted, reviewer=reviewer, stdout="", returncode=1))
         self.assertIsNone(self.container.cmd)

@@ -245,6 +245,8 @@ Add `--podman-ssh-identity KEY` if the key is not offered by your ssh agent /
 `--podman-host fairy@HOST,port=17022` (same for `--shell-host`,
 `--codex-host`, `--agy-host` and `--grok-host`); provision such a host
 with `provision_remote.py --port`.
+`--codex-host` and the like are repeatable: each pass runs on the first
+host that answers.
 The LLM's shell runs over a single persistent
 `ssh DEST podman exec -i` pipe into an in-container agent
 (`containers/fairy_agent.py`) speaking a small JSON protocol, so there is no

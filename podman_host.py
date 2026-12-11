@@ -106,6 +106,7 @@ class RemoteHost:
     ssh_dest: str
     ssh_opts: tuple[str, ...] = (
         "-o", "BatchMode=yes",
+        "-o", "ConnectTimeout=10",
         "-o", "ServerAliveInterval=30",
         "-o", "ServerAliveCountMax=3",
         # The CLI agent relay reads its readiness marker off this stderr; an

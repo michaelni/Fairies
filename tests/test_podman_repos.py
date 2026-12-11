@@ -181,7 +181,7 @@ class RemoteProvisionTests(unittest.TestCase):
             shlex.split(kwargs["receive_pack"]),
         )
         self.assertEqual(
-            "ssh -o BatchMode=yes -o ServerAliveInterval=30 "
+            "ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 "
             "-o ServerAliveCountMax=3 -o LogLevel=ERROR -i /k/id -p 17022",
             kwargs["ssh_command"],
         )

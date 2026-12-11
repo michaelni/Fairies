@@ -174,7 +174,7 @@ class ClaudeReviewerRunTests(unittest.TestCase):
         isolate(self)
 
     def _reviewer(self, *, claude_home=None, **kw):
-        return ClaudeReviewer("opus", name="claude:opus", role=ROLE, host=CLAUDE_HOST,
+        return ClaudeReviewer("opus", name="claude:opus", role=ROLE, hosts=[CLAUDE_HOST],
                               home=claude_home or _claude_home(), **kw)
 
     def _run(self, *, stdout=_REAL_STREAM, stderr="", returncode=0,
@@ -310,7 +310,7 @@ class FactoryTests(unittest.TestCase):
     def _args(self, **extra):
         base = dict(
             claude_bin="claude-pinned", claude_timeout_seconds=0.0, claude_home=None,
-            claude_host=CLAUDE_HOST, claude_image="img:test",
+            claude_host=[CLAUDE_HOST], claude_image="img:test",
             podman_exec_timeout=600.0, debug_response_dir=None,
         )
         base.update(extra)
@@ -324,7 +324,7 @@ class FactoryTests(unittest.TestCase):
         self.assertEqual("claude:opus", reviewer.name)
         self.assertEqual("xhigh", reviewer.effort)
         self.assertEqual("claude-pinned", reviewer.cli_bin)
-        self.assertEqual(CLAUDE_HOST, reviewer.host)
+        self.assertEqual([CLAUDE_HOST], reviewer.hosts)
         self.assertEqual("img:test", reviewer.image)
         self.assertEqual(Path.home() / ".claude" / CREDENTIAL_NAME, reviewer.credential_local)
 
@@ -338,7 +338,7 @@ class FactoryTests(unittest.TestCase):
     def test_claude_without_host_is_cli_error(self) -> None:
         with self.assertRaises(SystemExit):
             review_pipeline.make_reviewer(
-                "claude:opus", args=self._args(claude_host=None),
+                "claude:opus", args=self._args(claude_host=[]),
                 resources=None, role=ROLE, verbose=False)
 
     def test_bad_effort_suffix_is_cli_error(self) -> None:

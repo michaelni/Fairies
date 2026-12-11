@@ -72,7 +72,7 @@ class PodmanHostCmdArgsTests(unittest.TestCase):
     def test_forwards_codex_host_and_home(self) -> None:
         args = SimpleNamespace(
             podman_host=["fairy@x86box"],
-            codex_host="fairy@codexbox", codex_home="/srv/fairy/codex")
+            codex_host=["fairy@codexbox"], codex_home="/srv/fairy/codex")
         self.assertEqual(
             ["--podman", "--shell-host=fairy@x86box",
              "--codex-host=fairy@codexbox", "--codex-home=/srv/fairy/codex"],
@@ -80,15 +80,15 @@ class PodmanHostCmdArgsTests(unittest.TestCase):
         )
 
     def test_codex_host_without_podman_host(self) -> None:
-        args = SimpleNamespace(podman_host=[], codex_host="fairy@codexbox")
+        args = SimpleNamespace(podman_host=[], codex_host=["fairy@codexbox", "fairy@sparebox"])
         self.assertEqual(
-            ["--codex-host=fairy@codexbox"],
+            ["--codex-host=fairy@codexbox", "--codex-host=fairy@sparebox"],
             fairy.podman_host_cmd_args(args),
         )
 
     def test_forwards_agy_host_and_home(self) -> None:
         args = SimpleNamespace(
-            podman_host=[], agy_host="fairy@agybox", agy_home="/srv/fairy/agy")
+            podman_host=[], agy_host=["fairy@agybox"], agy_home="/srv/fairy/agy")
         self.assertEqual(
             ["--agy-host=fairy@agybox", "--agy-home=/srv/fairy/agy"],
             fairy.podman_host_cmd_args(args),
@@ -105,7 +105,7 @@ class PodmanHostCmdArgsTests(unittest.TestCase):
 
     def test_no_codex_flags_when_unset(self) -> None:
         args = SimpleNamespace(
-            podman_host=["fairy@x86box"], codex_host=None, codex_home=None)
+            podman_host=["fairy@x86box"], codex_host=[], codex_home=None)
         self.assertEqual(
             ["--podman", "--shell-host=fairy@x86box"],
             fairy.podman_host_cmd_args(args),

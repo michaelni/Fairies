@@ -680,12 +680,14 @@ def add_llm_exec_args(p: argparse.ArgumentParser) -> None:
     for cli, reviewer in CLI_BACKENDS.items():
         p.add_argument(
             f"--{cli}-host",
-            default=None,
+            action="append",
+            default=[],
             metavar="[LABEL=]USER@HOST",
             help=(
                 f"podman host that runs the {cli} container, forwarded as "
                 f"--{cli}-host to --llm-review-cmd. Required for any {cli}: model "
-                f"spec ({cli} runs only in a container there). Provision it with "
+                f"spec ({cli} runs only in a container there). Repeatable: each "
+                f"pass runs on the first host that answers. Provision each with "
                 f"containers/provision_remote.py --{cli}-bin."
             ),
         )
@@ -2115,10 +2117,11 @@ def podman_host_cmd_args(args: argparse.Namespace) -> list[str]:
     hosts = getattr(args, "podman_host", None)
     if hosts:
         cmd += ["--podman", *[f"--shell-host={h}" for h in hosts]]
-    for flag in (f"{cli}_{kind}" for cli in CLI_BACKENDS for kind in ("host", "home")):
-        value = getattr(args, flag, None)
-        if value:
-            cmd += [f"--{flag.replace('_', '-')}={value}"]
+    for cli in CLI_BACKENDS:
+        cmd += [f"--{cli}-host={host}" for host in getattr(args, f"{cli}_host", None) or ()]
+        home = getattr(args, f"{cli}_home", None)
+        if home:
+            cmd += [f"--{cli}-home={home}"]
     return cmd
 
 

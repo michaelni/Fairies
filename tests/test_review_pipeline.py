@@ -84,7 +84,7 @@ def _args() -> argparse.Namespace:
 
 def _codex_args() -> argparse.Namespace:
     a = _args()
-    a.codex_host = object()
+    a.codex_host = [object()]
     a.codex_bin = "codex"
     a.codex_home = None
     a.codex_image = "img"

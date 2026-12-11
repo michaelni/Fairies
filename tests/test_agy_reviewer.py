@@ -195,7 +195,7 @@ class AgyReviewerRunTests(unittest.TestCase):
 
     def _reviewer(self, *, agy_home=None, **kw):
         return AgyReviewer("gemini-3.1-pro-high", name="agy:gemini-3.1-pro-high",
-                           role=ROLE, host=AGY_HOST,
+                           role=ROLE, hosts=[AGY_HOST],
                            home=agy_home or _agy_home(), **kw)
 
     def _run(self, *, stdout=_REAL_STREAM, stderr="", returncode=0,
@@ -321,7 +321,7 @@ class AgyReviewerRunTests(unittest.TestCase):
         self.assertEqual([], self.container.run_cmds)
         self._run(reviewer=AgyReviewer(
             "claude-opus-4-6-thinking", name="agy:claude-opus-4-6-thinking",
-            role=ROLE, host=AGY_HOST, home=home))
+            role=ROLE, hosts=[AGY_HOST], home=home))
 
     def test_a_successful_run_never_queries_usage(self) -> None:
         self._run()
@@ -391,7 +391,7 @@ class FactoryTests(unittest.TestCase):
     def _args(self, **extra):
         base = dict(
             agy_bin="agy-pinned", agy_timeout_seconds=0.0, agy_home=None,
-            agy_host=AGY_HOST, agy_image="img:test",
+            agy_host=[AGY_HOST], agy_image="img:test",
             podman_exec_timeout=600.0, debug_response_dir=None,
         )
         base.update(extra)
@@ -405,7 +405,7 @@ class FactoryTests(unittest.TestCase):
         self.assertEqual("agy:claude-opus-4-6-thinking", reviewer.name)
         self.assertEqual("max", reviewer.effort)
         self.assertEqual("agy-pinned", reviewer.cli_bin)
-        self.assertEqual(AGY_HOST, reviewer.host)
+        self.assertEqual([AGY_HOST], reviewer.hosts)
         self.assertEqual("img:test", reviewer.image)
 
     def test_agy_home_option_selects_the_login(self) -> None:
@@ -424,7 +424,7 @@ class FactoryTests(unittest.TestCase):
     def test_agy_without_host_is_cli_error(self) -> None:
         with self.assertRaises(SystemExit):
             review_pipeline.make_reviewer(
-                "agy:gemini-3.1-pro-high", args=self._args(agy_host=None),
+                "agy:gemini-3.1-pro-high", args=self._args(agy_host=[]),
                 resources=None, role=ROLE, verbose=False)
 
     def test_bad_effort_suffix_is_cli_error(self) -> None:

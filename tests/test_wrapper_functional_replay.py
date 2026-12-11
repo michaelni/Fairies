@@ -921,11 +921,11 @@ class CodexHostValidationTests(unittest.TestCase):
         args = self._parse(["--model", "codex:gpt-5.6-sol",
                             "--codex-host", "fairy@codexbox"])
         self.assertEqual("codex:gpt-5.6-sol", args.model)
-        self.assertIsNotNone(args.codex_host)
+        self.assertTrue(args.codex_host)
 
     def test_non_codex_run_needs_no_codex_host(self) -> None:
         args = self._parse(["--model", "openai:gpt-5.4"])
-        self.assertIsNone(args.codex_host)
+        self.assertEqual([], args.codex_host)
 
     def test_codex_run_tightens_inline_byte_caps(self) -> None:
         args = self._parse(["--model", "codex:gpt-5.6-terra",

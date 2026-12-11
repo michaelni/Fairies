@@ -181,12 +181,12 @@ class WebSearchModeTests(unittest.TestCase):
 
     def test_invalid_mode_rejected(self) -> None:
         with self.assertRaises(ValueError):
-            CodexReviewer("m", name="codex:m", role=ROLE, host=CODEX_HOST,
+            CodexReviewer("m", name="codex:m", role=ROLE, hosts=[CODEX_HOST],
                           web_search="sometimes")
 
     def _prompt_features(self, web_search):
         reviewer = CodexReviewer("m", name="codex:m", role=ROLE,
-                                 host=CODEX_HOST, web_search=web_search)
+                                 hosts=[CODEX_HOST], web_search=web_search)
         with mock.patch.object(cli_reviewer, "generate_llm_prompt",
                                return_value="DEV") as gen:
             reviewer._build_prompt(make_ctx(), False)
@@ -250,7 +250,7 @@ class CodexReviewerRunTests(unittest.TestCase):
     def _reviewer(self, *, codex_home=None, **kw):
         return CodexReviewer(
             "gpt-5.6-sol", name="codex:gpt-5.6-sol", role=ROLE,
-            host=CODEX_HOST,
+            hosts=[CODEX_HOST],
             home=codex_home or _codex_home_ready(), **kw)
 
     def _run(self, *, jsonl="", stderr="", returncode=0,
@@ -284,7 +284,7 @@ class CodexReviewerRunTests(unittest.TestCase):
         ctx = make_ctx(request={"pull_request": {"number": 7},
                                 "discussion": [{"body": "comment " * 200_000}]})
         self._run(ctx=ctx, reviewer=CodexReviewer(
-            "gpt-5.6-sol", name="codex:gpt-5.6-sol", host=CODEX_HOST,
+            "gpt-5.6-sol", name="codex:gpt-5.6-sol", hosts=[CODEX_HOST],
             home=_codex_home_ready(),
             role=dataclasses.replace(REVIEWER_ROLE, validate=dict)))
         prompt_bytes = len(self.container.input_text.encode())
@@ -310,7 +310,7 @@ class CodexReviewerRunTests(unittest.TestCase):
                 source_bundle="Repository: r\nChanged files: 1\n\n===== BEGIN FILE: f.c =====\n"
                 + "source\n\n\n" * 5000 + "===== END FILE: f.c =====\n\n" + last)
             reviewer = CodexReviewer(
-                "gpt-5.6-sol", name="codex:gpt-5.6-sol", host=CODEX_HOST,
+                "gpt-5.6-sol", name="codex:gpt-5.6-sol", hosts=[CODEX_HOST],
                 home=_codex_home_ready(), role=dataclasses.replace(REVIEWER_ROLE, validate=dict))
             with mock.patch.object(llm_prompt, "REFERENCED_TEXT_MAX_BYTES", sys.maxsize):
                 stored = reviewer._build_prompt(ctx, True)
@@ -813,6 +813,36 @@ class CodexReviewerRunTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "requires --codex-host"):
             reviewer.run(make_ctx())
 
+    def _run_on_two_hosts(self, hosts_answering: int) -> list[str]:
+        """Run a reviewer whose first ``2 - hosts_answering`` of two hosts
+        do not answer; returns what cli_reviewer logged."""
+        reviewer = self._reviewer()
+        reviewer.hosts = [CODEX_HOST, podman_host.parse_shell_host("fairy@sparebox")]
+        unanswered = iter(range(2 - hosts_answering))
+
+        def start(container):
+            for _ in unanswered:
+                raise podman_host.HostUnresponsive("ssh cannot reach the host")
+            return container
+
+        with mock.patch.object(FakeCliContainer, "start", start), \
+                mock.patch.object(cli_reviewer, "_unresponsive_hosts", set()), \
+                self.assertLogs(cli_reviewer.logger, "INFO") as logged:
+            self._run(reviewer=reviewer)
+            self._run(reviewer=reviewer)
+        return logged.output
+
+    def test_runs_on_the_next_host_when_one_does_not_answer(self) -> None:
+        logged = self._run_on_two_hosts(hosts_answering=1)
+        self.assertEqual(1, sum("codex host does not answer" in line for line in logged))
+        self.assertEqual(2, sum("host=fairy@sparebox" in line for line in logged))
+
+    def test_no_host_answering_is_an_unresponsive_host(self) -> None:
+        with self.assertRaisesRegex(
+                podman_host.HostUnresponsive,
+                "no codex host answers: fairy@codexbox, fairy@sparebox"):
+            self._run_on_two_hosts(hosts_answering=0)
+
     def test_missing_auth_is_error(self) -> None:
         home = tempfile.mkdtemp(prefix="codex-home-noauth-")  # no auth.json
         with self.assertRaisesRegex(LoginFailed, "auth.json not found"):
@@ -918,7 +948,7 @@ class FactoryTests(unittest.TestCase):
     def _args(self, **extra):
         base = dict(
             codex_bin="codex-pinned", codex_timeout_seconds=0.0,
-            codex_home=None, codex_host=CODEX_HOST, codex_image="img:test",
+            codex_home=None, codex_host=[CODEX_HOST], codex_image="img:test",
             podman_exec_timeout=600.0, debug_response_dir=None,
             podman_max_tool_rounds=0,
             web_search="off", verbosity="high", reasoning_summary="detailed",
@@ -935,7 +965,7 @@ class FactoryTests(unittest.TestCase):
         self.assertEqual("codex:gpt-5.6-sol", reviewer.name)
         self.assertEqual("xhigh", reviewer.effort)
         self.assertEqual("codex-pinned", reviewer.cli_bin)
-        self.assertEqual(CODEX_HOST, reviewer.host)
+        self.assertEqual([CODEX_HOST], reviewer.hosts)
         self.assertEqual("disabled", reviewer.web_search)  # --web-search off
 
     def test_make_reviewer_web_search_modes(self) -> None:
@@ -951,7 +981,7 @@ class FactoryTests(unittest.TestCase):
     def test_codex_without_host_is_cli_error(self) -> None:
         with self.assertRaises(SystemExit):
             review_pipeline.make_reviewer(
-                "codex:gpt-5.6-sol", args=self._args(codex_host=None),
+                "codex:gpt-5.6-sol", args=self._args(codex_host=[]),
                 resources=None, role=ROLE, verbose=False,
             )
 

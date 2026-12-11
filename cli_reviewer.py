@@ -57,7 +57,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Callable
+from typing import Callable, Sequence
 
 from cli_container import CliContainer, CliShellRelay, persist_refreshed_auth
 import concurrency
@@ -66,7 +66,7 @@ from llm_prompt import REVIEWER_ROLE, generate_llm_prompt
 from llm_review_api import (BadModelOutput, BranchCollectionFailed, LoginFailed,
                             ProviderTurnFailed, QuotaExhausted, ReviewContext,
                             Reviewer, RoleSpec, allowance_left, ensure_quota)
-from podman_host import ContainerInfraError, ShellHostSpec
+from podman_host import ContainerInfraError, HostUnresponsive, ShellHostSpec
 from prompt_budget import fit_strings
 import shell_tool
 
@@ -80,6 +80,7 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+_unresponsive_hosts: set[ShellHostSpec] = set()
 
 _REPO_DIR = Path(__file__).resolve().parent
 _BRIDGE_PATH = _REPO_DIR / "mcp_shell_bridge.py"
@@ -201,7 +202,7 @@ class CliReviewer(Reviewer):
         role: RoleSpec = REVIEWER_ROLE,
         cli_bin: str | None = None,
         home: str | None = None,
-        host: ShellHostSpec | None = None,
+        hosts: Sequence[ShellHostSpec] = (),
         image: str | None = None,
         exec_timeout_s: float = 600.0,
         effort: str | None = None,
@@ -214,9 +215,7 @@ class CliReviewer(Reviewer):
         self.model = model
         self.name = name
         self.role = role
-        # None means the CLI is unavailable (there is no local backend);
-        # run() rejects it.
-        self.host = host
+        self.hosts = hosts
         self.cli_bin = cli_bin or self.backend
         self.image = image or self.default_image
         self.credential_local = (
@@ -356,7 +355,7 @@ class CliReviewer(Reviewer):
         return "\n\n".join(parts)
 
     def run(self, ctx: ReviewContext) -> dict[str, object]:
-        if self.host is None:
+        if not self.hosts:
             raise RuntimeError(
                 f"{self.name}: {self.backend} requires --{self.backend}-host; "
                 f"there is no local {self.backend} backend."
@@ -374,10 +373,7 @@ class CliReviewer(Reviewer):
                 self.backend, self.max_prompt_bytes, excess_bytes,
                 len(prompt.encode(errors="replace")))
         scratch = tempfile.mkdtemp(prefix=f"fairy-{self.backend}-")  # local staging only
-        container = CliContainer(
-            image=self.image, host=self.host.host,
-            memory=self.host.memory, cpus=self.host.cpus,
-        )
+        container: CliContainer | None = None
         relay: CliShellRelay | None = None
         machine_labels = tuple(m.label for m in ctx.machines)
         try:
@@ -386,7 +382,20 @@ class CliReviewer(Reviewer):
             staged = self._stage(scratch, prompt, use_shell=use_shell,
                                  machine_labels=machine_labels)
 
-            container.start()
+            for spec in sorted(self.hosts, key=_unresponsive_hosts.__contains__):
+                try:
+                    container = CliContainer(
+                        image=self.image, host=spec.host,
+                        memory=spec.memory, cpus=spec.cpus,
+                    ).start()
+                    break
+                except HostUnresponsive as exc:
+                    _unresponsive_hosts.add(spec)
+                    logger.warning("%s host does not answer: %s", self.backend, exc)
+            if container is None:
+                raise HostUnresponsive(
+                    f"no {self.backend} host answers: "
+                    + ", ".join(spec.host.ssh_dest for spec in self.hosts))
             for local, dest_dir in staged.files:
                 container.put_file(local, dest_dir)
             if use_shell:
@@ -413,7 +422,7 @@ class CliReviewer(Reviewer):
                 logger.info(
                     "%s start role=%s model=%s effort=%s shell=%s host=%s",
                     self.backend, self.role.name, self.model,
-                    self.effort or "-", use_shell, self.host.host.ssh_dest,
+                    self.effort or "-", use_shell, spec.host.ssh_dest,
                 )
                 started = time.monotonic()
                 try:
@@ -482,7 +491,8 @@ class CliReviewer(Reviewer):
                 relay.stop()
                 if ctx.close_shells is not None:
                     ctx.close_shells(relay.opened_sessions())
-            container.stop()
+            if container is not None:
+                container.stop()
             shutil.rmtree(scratch, ignore_errors=True)
 
     def _dump_debug_artifacts(

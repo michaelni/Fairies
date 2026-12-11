@@ -212,7 +212,7 @@ class GrokReviewerRunTests(unittest.TestCase):
 
     def _reviewer(self, *, grok_home=None, **kw):
         return GrokReviewer("grok-4.7", name="grok:grok-4.7", role=ROLE,
-                            host=GROK_HOST,
+                            hosts=[GROK_HOST],
                             home=grok_home or _grok_home(), **kw)
 
     def _run(self, *, stdout=_REAL_STREAM, stderr="", returncode=0,
@@ -275,7 +275,7 @@ class GrokReviewerRunTests(unittest.TestCase):
                      "ci_triage": {"failure_contexts": [{"log_tail": "log " * 5000}]}},
             patch_text="patch " * 5000, source_bundle="source " * 5000)
         reviewer = GrokReviewer(
-            "grok-4.7", name="grok:grok-4.7", host=GROK_HOST, home=_grok_home(),
+            "grok-4.7", name="grok:grok-4.7", hosts=[GROK_HOST], home=_grok_home(),
             role=replace(REVIEWER_ROLE, validate=dict))
         limit = len(reviewer._build_prompt(ctx, True).encode()) - 50_000
         with mock.patch.object(GrokReviewer, "max_prompt_bytes", limit):
@@ -546,7 +546,7 @@ class FactoryTests(unittest.TestCase):
     def _args(self, **extra):
         base = dict(
             grok_bin="grok-pinned", grok_timeout_seconds=0.0, grok_home=None,
-            grok_host=GROK_HOST, grok_image="img:test",
+            grok_host=[GROK_HOST], grok_image="img:test",
             podman_exec_timeout=600.0, debug_response_dir=None,
         )
         base.update(extra)
@@ -560,7 +560,7 @@ class FactoryTests(unittest.TestCase):
         self.assertEqual("grok:grok-4.7", reviewer.name)
         self.assertEqual("xhigh", reviewer.effort)
         self.assertEqual("grok-pinned", reviewer.cli_bin)
-        self.assertEqual(GROK_HOST, reviewer.host)
+        self.assertEqual([GROK_HOST], reviewer.hosts)
         self.assertEqual("img:test", reviewer.image)
 
     def test_grok_home_option_selects_the_login(self) -> None:
@@ -573,7 +573,7 @@ class FactoryTests(unittest.TestCase):
     def test_grok_without_host_is_cli_error(self) -> None:
         with self.assertRaises(SystemExit):
             review_pipeline.make_reviewer(
-                "grok:grok-4.7", args=self._args(grok_host=None),
+                "grok:grok-4.7", args=self._args(grok_host=[]),
                 resources=None, role=ROLE, verbose=False)
 
     def test_bad_effort_suffix_is_cli_error(self) -> None:

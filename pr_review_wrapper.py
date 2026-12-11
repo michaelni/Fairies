@@ -538,10 +538,12 @@ def parse_args() -> argparse.Namespace:
         p.add_argument(
             f"--{cli}-host",
             metavar="[LABEL=]SSH_DEST",
-            default=None,
+            action="append",
+            default=[],
             help=f"podman host that runs the {cli} container (same spec syntax "
                  f"as --shell-host). Required for {cli}: model specs -- {cli} "
                  "runs only in a container there, never on the wrapper host. "
+                 "Repeatable: each pass runs on the first host that answers. "
                  f"Omit to disable {cli} support.",
         )
         p.add_argument(
@@ -752,14 +754,12 @@ def parse_args() -> argparse.Namespace:
         # have billed every reviewer before failing
         p.error("--extra-model requires --combine-model to merge the drafts")
     for cli in CLI_BACKENDS:
-        host_spec = getattr(args, f"{cli}_host")
-        setattr(args, f"{cli}_host", None)
-        if host_spec:
-            try:
-                setattr(args, f"{cli}_host", podman_host.parse_shell_host(
-                    host_spec, identity=args.podman_ssh_identity))
-            except ValueError as exc:
-                p.error(str(exc))
+        try:
+            setattr(args, f"{cli}_host", [
+                podman_host.parse_shell_host(spec, identity=args.podman_ssh_identity)
+                for spec in getattr(args, f"{cli}_host")])
+        except ValueError as exc:
+            p.error(str(exc))
     # Strip the optional PROMPT= before the provider-prefix scans below read
     # these specs. args.main_prompts stays parallel to [model, *extra_model].
     args.main_prompts = []
@@ -791,7 +791,7 @@ def parse_args() -> argparse.Namespace:
         for on_account in s.split("|")]
     for cli, reviewer in CLI_BACKENDS.items():
         specs = [s for s in args.reviewer_specs if s.startswith(f"{cli}:")]
-        if specs and getattr(args, f"{cli}_host") is None:
+        if specs and not getattr(args, f"{cli}_host"):
             p.error(
                 f"{cli} model(s) {', '.join(specs)} require --{cli}-host "
                 f"({cli} runs only in a container there, never on the wrapper host)"
@@ -1659,7 +1659,7 @@ def main() -> int:
         )
         for host in {m.host for m in machines} | {
                 s.host for cli in CLI_BACKENDS
-                if (s := getattr(args, f"{cli}_host"))}:
+                for s in getattr(args, f"{cli}_host")}:
             podman_host.reap_orphaned_containers(host)
         if args.podman:
             if not repo_roots:

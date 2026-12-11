@@ -237,7 +237,7 @@ def _reviewer_on_account(
         except ValueError as exc:  # invalid @effort suffix
             raise SystemExit(f"--model {spec!r}: {exc}")
     elif provider in CLI_BACKENDS:
-        if getattr(args, f"{provider}_host", None) is None:
+        if not getattr(args, f"{provider}_host", None):
             raise SystemExit(
                 f"--model {spec!r}: {provider} requires --{provider}-host "
                 f"({provider} runs only in a container on that host, never locally)"
@@ -264,7 +264,7 @@ def _reviewer_on_account(
                 model, name=name,
                 cli_bin=getattr(args, f"{provider}_bin"),
                 home=cli_home or getattr(args, f"{provider}_home"),
-                host=getattr(args, f"{provider}_host"),
+                hosts=getattr(args, f"{provider}_host"),
                 image=getattr(args, f"{provider}_image"),
                 run_timeout_s=getattr(args, f"{provider}_timeout_seconds"),
                 **cli_kwargs,

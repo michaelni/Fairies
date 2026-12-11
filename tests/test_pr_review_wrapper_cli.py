@@ -105,10 +105,12 @@ class ModelEnsembleOptionTests(unittest.TestCase):
                   "--codex-host", "fairy@codexbox")
         args = parse("--extra-model", "agy:gemini-3.1-pro-high",
                      "--combine-model", "openai:gpt-5.4",
-                     "--agy-host", "fairy@agybox", "--agy-bin", "/opt/agy",
+                     "--agy-host", "fairy@agybox", "--agy-host", "fairy@sparebox",
+                     "--agy-bin", "/opt/agy",
                      "--agy-timeout-seconds", "900", "--agy-home", "/srv/agy")
-        self.assertEqual("fairy@agybox", args.agy_host.host.ssh_dest)
-        self.assertIsNone(args.codex_host)
+        self.assertEqual(["fairy@agybox", "fairy@sparebox"],
+                         [spec.host.ssh_dest for spec in args.agy_host])
+        self.assertEqual([], args.codex_host)
         self.assertEqual(("/opt/agy", 900.0, "/srv/agy"),
                          (args.agy_bin, args.agy_timeout_seconds, args.agy_home))
         self.assertEqual("localhost/fairy-agy:latest", args.agy_image)
@@ -142,8 +144,8 @@ class ModelEnsembleOptionTests(unittest.TestCase):
                      "--combine-model", "openai:gpt-5.4",
                      "--grok-host", "fairy@grokbox", "--grok-bin", "/opt/grok",
                      "--grok-timeout-seconds", "900", "--grok-home", "/srv/grok")
-        self.assertEqual("fairy@grokbox", args.grok_host.host.ssh_dest)
-        self.assertIsNone(args.agy_host)
+        self.assertEqual("fairy@grokbox", args.grok_host[0].host.ssh_dest)
+        self.assertEqual([], args.agy_host)
         self.assertEqual(("/opt/grok", 900.0, "/srv/grok"),
                          (args.grok_bin, args.grok_timeout_seconds, args.grok_home))
         self.assertEqual("localhost/fairy-grok:latest", args.grok_image)
@@ -303,7 +305,7 @@ class PodmanOptionTests(unittest.TestCase):
                      "--podman-ssh-identity", "/keys/fairy_ed25519")
         self.assertEqual([m.host.identity for m in args.machines],
                          ["/keys/fairy_ed25519"] * 2)
-        self.assertEqual(args.codex_host.host.identity, "/keys/fairy_ed25519")
+        self.assertEqual(args.codex_host[0].host.identity, "/keys/fairy_ed25519")
 
     def test_without_it_ssh_picks_the_key_itself(self) -> None:
         args = parse("--shell-host", "fairy@h1")

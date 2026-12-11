@@ -221,7 +221,7 @@ class MakeReviewerTests(unittest.TestCase):
     def test_chat_completions_as_alternate_account(self) -> None:
         r = review_pipeline.make_reviewer(
             "zai:glm-5.3|chat-completions:GLM-5.3-EXL3@max"
-            ":base-url=https://192.0.2.1:8444/v1:api-key-env=CLUSTER_API_KEY",
+            ":base-url=https://192.0.2.1:8444/v1:api-key-env=CLUSTER_API_KEY:temperature=0.2",
             args=_args(), resources=None, role=REVIEWER_ROLE, verbose=False)
         self.assertIsInstance(r, AnthropicReviewer)
         cluster, = r.alternates
@@ -230,7 +230,15 @@ class MakeReviewerTests(unittest.TestCase):
         self.assertEqual("https://192.0.2.1:8444/v1", cluster.base_url)
         self.assertEqual("CLUSTER_API_KEY", cluster.api_key_env)
         self.assertEqual("max", cluster.effort)
+        self.assertEqual(0.2, cluster.temperature)
         self.assertIsNone(cluster.quota_key)
+
+    def test_chat_completions_temperature_must_be_a_number_from_0_up(self) -> None:
+        for temperature in ("-1", "nan", "warm"):
+            with self.subTest(temperature=temperature), self.assertRaisesRegex(SystemExit, "temperature"):
+                review_pipeline.make_reviewer(
+                    f"chat-completions:m:base-url=http://192.0.2.1/v1:temperature={temperature}",
+                    args=_args(), resources=None, role=REVIEWER_ROLE, verbose=False)
 
     def test_chat_completions_requires_base_url(self) -> None:
         with self.assertRaisesRegex(SystemExit, "base-url"):

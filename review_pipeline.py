@@ -40,6 +40,7 @@ orchestration / CLI (the wrapper entrypoint).
 from __future__ import annotations
 
 import argparse
+import math
 from dataclasses import replace
 import logging
 import re
@@ -147,7 +148,8 @@ def _reviewer_on_account(
     on Google's Gemini API (``GEMINI_API_KEY``).
     ``chat-completions:<m>:base-url=URL`` -> ChatCompletionsReviewer on the
     server whose OpenAI Chat Completions API root is URL, without a key
-    unless ``api-key-env`` names one. ``codex:<m>`` ->
+    unless ``api-key-env`` names one, sampling at ``temperature=NUMBER``
+    when given. ``codex:<m>`` ->
     CodexReviewer driving the pinned codex CLI, ``agy:<m>`` ->
     AgyReviewer driving the pinned Antigravity CLI, ``grok:<m>`` ->
     GrokReviewer driving the pinned Grok Build CLI, ``claude:<m>`` ->
@@ -192,6 +194,13 @@ def _reviewer_on_account(
                    if provider in (*ANTHROPIC_ENDPOINTS, "gemini", "chat-completions") else None)
     base_url = options.pop("base-url", None) if provider == "chat-completions" else None
     try:
+        temperature = (float(options.pop("temperature"))
+                       if provider == "chat-completions" and "temperature" in options else None)
+    except ValueError as exc:
+        raise SystemExit(f"--model {spec!r}: temperature: {exc}")
+    if temperature is not None and not (math.isfinite(temperature) and temperature >= 0):
+        raise SystemExit(f"--model {spec!r}: temperature {temperature} is not a number from 0 up")
+    try:
         allowance_limit = float(options.pop("allowance-limit", 1))
     except ValueError as exc:
         raise SystemExit(f"--model {spec!r}: allowance-limit: {exc}")
@@ -222,7 +231,7 @@ def _reviewer_on_account(
             if not base_url:
                 raise SystemExit(f"--model {spec!r}: chat-completions requires :base-url=URL")
             from chat_completions_reviewer import ChatCompletionsReviewer as reviewer_class
-            endpoint = {"base_url": base_url}
+            endpoint = {"base_url": base_url, "temperature": temperature}
         else:
             from anthropic_reviewer import AnthropicReviewer as reviewer_class
             base_url, default_api_key_env = ANTHROPIC_ENDPOINTS[provider]

@@ -108,10 +108,13 @@ class ChatCompletionsReviewLoopTests(unittest.TestCase):
                          [(result["role"], result["tool_call_id"]) for result in results])
         self.assertIn("commit deadbeef", results[0]["content"])
 
-    def test_effort_is_sent_as_reasoning_effort(self) -> None:
-        client = _ScriptedClient([(200, SUBMIT_REVIEW)])
-        _reviewer(client, effort="max").review(_ctx(None))
-        self.assertEqual("max", client.bodies[0]["reasoning_effort"])
+    def test_effort_and_temperature_are_sent_when_given(self) -> None:
+        client = _ScriptedClient([(200, SUBMIT_REVIEW), (200, SUBMIT_REVIEW)])
+        _reviewer(client, effort="max", temperature=0.2).review(_ctx(None))
+        _reviewer(client).review(_ctx(None))
+        given, default = client.bodies
+        self.assertEqual(("max", 0.2), (given["reasoning_effort"], given["temperature"]))
+        self.assertFalse({"reasoning_effort", "temperature"} & default.keys())
 
     def test_unknown_effort_rejected(self) -> None:
         with self.assertRaises(ValueError):

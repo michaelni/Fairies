@@ -67,15 +67,18 @@ class ChatCompletionsReviewer(ToolLoopReviewer):
                  without one
     effort:      a ``CHAT_COMPLETIONS_EFFORTS`` name sent as
                  ``reasoning_effort``; None keeps the server default
+    temperature: the sampling temperature; None keeps the server default
     """
 
     efforts = CHAT_COMPLETIONS_EFFORTS
     api_call = "chat.completions"
     api_key_env = None
 
-    def __init__(self, model: str, *, base_url: str, **tool_loop_reviewer_args: object) -> None:
+    def __init__(self, model: str, *, base_url: str, temperature: float | None = None,
+                 **tool_loop_reviewer_args: object) -> None:
         super().__init__(model, **tool_loop_reviewer_args)
         self.base_url = base_url
+        self.temperature = temperature
 
     def _client(self) -> httpx.Client:
         headers = {}
@@ -156,6 +159,8 @@ class _Conversation(Conversation):
         }
         if reviewer.effort is not None:
             self.config["reasoning_effort"] = reviewer.effort
+        if reviewer.temperature is not None:
+            self.config["temperature"] = reviewer.temperature
         self.messages: list[JsonObject] = [
             {"role": "system", "content": system},
             {"role": "user", "content": [{"type": "text", "text": t} for t in texts]}]

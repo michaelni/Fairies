@@ -604,6 +604,20 @@ class MultiSideTests(DbCase):
             text = fairy_tui._plain(ui.stats_lines(120))
         self.assertIn("awaiting you: approve=1, comment=1, labels=1", text)
 
+    def test_stats_count_the_reviews_with_a_container_on_each_host(self) -> None:
+        self.db.push("llm", "pr", "5", {"title": "t", "container_hosts": [
+            "fairy@h", "fairy@h:2222"]})
+        self.db.push("llm", "pr", "6", {"title": "t",
+                                        "container_hosts": ["fairy@h"]})
+        self.db.push("llm", "issue", "7", {"title": "t"})
+        self.db.push("reviewed", "pr", "8", dict(
+            verdict(8), container_hosts=["fairy@h"]))
+        self.model.poll()
+        ui = make_ui(self.model)
+        with self.model.lock:
+            text = fairy_tui._plain(ui.stats_lines(120))
+        self.assertIn("llm hosts: fairy@h=2, fairy@h:2222=1", text)
+
     def test_stats_tile_one_block_per_repo(self) -> None:
         self.db.push("reviewed", "pr", "5", verdict(5))
         self.db2.push("queued", "issue", "7", verdict(7))

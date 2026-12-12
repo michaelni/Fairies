@@ -704,12 +704,13 @@ class Model:
         items instead of one Counter pass per fact, cached against the
         revision and warmed on the polling thread. Keys per repo:
         ``kinds``, ``by`` (state), ``ready`` (postable action of
-        reviewed rows), ``stages`` (llm), ``cls`` (verdicts), ``acts``
-        (posted actions). Caller holds ``lock``."""
+        reviewed rows), ``stages`` (llm), ``hosts`` (reviews with a
+        running container there), ``cls`` (verdicts), ``acts`` (posted
+        actions). Caller holds ``lock``."""
         if self._stats_agg is not None and self._stats_agg[0] == self.revision:
             return self._stats_agg[1]
         per = {repo: {name: Counter() for name in
-                      ("kinds", "by", "ready", "stages", "cls", "acts")}
+                      ("kinds", "by", "ready", "stages", "hosts", "cls", "acts")}
                for repo, _db in self.sides}
         for it in self.items.values():
             agg = per[it.repo]
@@ -722,6 +723,7 @@ class Model:
                              else "labels"] += 1
             elif it.state == "llm":
                 agg["stages"][data.get("stage") or "starting"] += 1
+                agg["hosts"].update(data.get("container_hosts", ()))
             elif it.state == "posted" and action:
                 agg["acts"][action] += 1
             classification = (data.get("review") or {}).get("classification")
@@ -1552,6 +1554,9 @@ class UILoop:
             if agg["stages"]:
                 block.append([("text", "  "), ("label", "llm stage: "), ("st_llm",
                     ", ".join(f"{k}={v}" for k, v in sorted(agg["stages"].items())))])
+            if agg["hosts"]:
+                block.append([("text", "  "), ("label", "llm hosts: "), ("st_llm",
+                    ", ".join(f"{k}={v}" for k, v in sorted(agg["hosts"].items())))])
             if agg["cls"]:
                 block.append([("text", "  "), ("label", "llm: "), ("llm",
                     ", ".join(f"{k}={v}" for k, v in sorted(agg["cls"].items())))])

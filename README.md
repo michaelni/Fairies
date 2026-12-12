@@ -393,6 +393,10 @@ allowance is spent, until the provider refuses.
 `:peak-hours=6-10/mon-fri` skips a reviewer in those hours (UTC, days
 optional).
 
+`:api-key-env=VAR` takes the API key of an `openai:`, `anthropic:`, `zai:`,
+`openrouter:` or `gemini:` reviewer from `VAR`. An `openai:` reviewer on
+another key has no vector store search.
+
 A run with a `grok:` reviewer gives every reviewer at most 150 KB of patch
 and 150 KB of source inline.
 

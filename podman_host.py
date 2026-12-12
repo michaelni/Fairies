@@ -75,7 +75,7 @@ import uuid
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import IO, Iterator, Sequence
+from typing import IO, Callable, Iterator, Sequence
 
 from common import (JsonObject, default_cache_path, printable,
                     tagged_thread_name)
@@ -815,6 +815,8 @@ _frozen = False
 _OWNER_LABEL = "fairy.owner"
 _owner_token = uuid.uuid4().hex
 _owner_locks: dict[Path, IO[str]] = {}
+_container_hosts_lock = threading.Lock()
+_container_hosts_listener: Callable[[list[str]], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -869,6 +871,24 @@ def parse_shell_host(spec: str, *, identity: str | None = None) -> ShellHostSpec
         gpu=options.get("gpu"),
         devices=tuple(devices),
     )
+
+
+def on_container_hosts_change(listener: Callable[[list[str]], None]) -> None:
+    """Call ``listener`` with the hosts this process has running containers
+    on, as ``SSH_DEST[:PORT]``, whenever a container starts or ends."""
+    global _container_hosts_listener
+    _container_hosts_listener = listener
+
+
+def _container_hosts_changed() -> None:
+    with _container_hosts_lock:
+        with _state_lock:
+            hosts = sorted({
+                handle.host.ssh_dest + f":{handle.host.port}" * bool(handle.host.port)
+                for handle, _ in _running.values()})
+        logger.debug("hosts with running containers: %s", hosts)
+        if _container_hosts_listener is not None:
+            _container_hosts_listener(hosts)
 
 
 def start_ephemeral_container(
@@ -955,6 +975,7 @@ def start_ephemeral_container(
     with _state_lock:
         _running[container_id] = (handle, [])
         frozen = _frozen
+    _container_hosts_changed()
     if frozen:
         pause_container(handle)
     return handle
@@ -1098,6 +1119,7 @@ def pause_container(handle: ContainerHandle) -> None:
             return
         _paused.add(handle.container_id)
         _, channels = _running.pop(handle.container_id, (None, []))
+    _container_hosts_changed()
     logger.debug("pausing container id=%s exec_channels=%d",
                  handle.container_id[:12], len(channels))
     cp = _podman(handle.host, "pause", handle.container_id, timeout_s=60.0)
@@ -1155,6 +1177,7 @@ def stop_container(handle: ContainerHandle) -> None:
             logger.info("container id=%s stays paused", handle.container_id[:12])
             return
         _running.pop(handle.container_id, None)
+    _container_hosts_changed()
     logger.debug("stopping container id=%s", handle.container_id[:12])
     cp = _podman(handle.host, "rm", "-f", handle.container_id, timeout_s=60.0)
     if cp.returncode != 0:

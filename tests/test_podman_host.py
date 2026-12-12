@@ -596,6 +596,18 @@ class StartStopContainerTests(ContainerStateHarness, unittest.TestCase):
             lc.stop_container(handle)
         self.assertEqual(_ssh("podman rm -f cidcidcid"), run.call_args.args[0])
 
+    def test_the_listener_hears_the_hosts_with_running_containers(self) -> None:
+        self.record_podman()
+        heard: list[list[str]] = []
+        with mock.patch.object(lc, "_container_hosts_listener", heard.append):
+            first = lc.start_ephemeral_container(image="i", host=HOST)
+            second = lc.start_ephemeral_container(
+                image="i", host=lc.RemoteHost("fairy@h", port=2222))
+            lc.pause_container(first)
+            lc.stop_container(second)
+        self.assertEqual(
+            [["fairy@h"], ["fairy@h", "fairy@h:2222"], ["fairy@h:2222"], []], heard)
+
     def test_a_container_that_cannot_be_paused_is_removed(self) -> None:
         handle = lc.ContainerHandle(container_id="cid1", image="x",
                                     network=None, host=HOST)

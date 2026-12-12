@@ -224,13 +224,15 @@ class VerdictRoutingTests(WorkerCase):
             # the wrapper writes its progress through the override path
             workset.update_json(Path(ns.workset_file_override),
                                 lambda d: d.update(stage="review", stage_running=True,
-                                                   reviewer_progress=["done"]))
+                                                   reviewer_progress=["done"],
+                                                   container_hosts=["fairy@h"]))
             return decision(5)
 
         self.run_one(5, fake_llm)
         t = self.db.get("reviewed", "pr", "5")
         # transient progress, spent with the run
-        for progress_field in ("stage", "stage_running", "reviewer_progress"):
+        for progress_field in ("stage", "stage_running", "reviewer_progress",
+                               "container_hosts"):
             self.assertNotIn(progress_field, t)
 
 

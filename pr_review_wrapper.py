@@ -1457,6 +1457,8 @@ def main() -> int:
         color=args.color,
     )
     concurrency.configure(args.concurrency)
+    podman_host.on_container_hosts_change(
+        lambda hosts: workset_note(args, "container_hosts", hosts))
     stop_containers_and_responses_on_termination()
 
     # OPENAI_API_KEY is only required when an OpenAI backend actually runs.

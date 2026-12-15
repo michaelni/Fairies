@@ -176,7 +176,7 @@ class DiscoveryFilterTests(unittest.TestCase):
         listing = load_fixture("ffmpeg_issues_listing.json")
         pulls = load_fixture("ffmpeg_open_pulls.json")
         args = make_args(forge_type="github")
-        with mock.patch.object(issue_fairy, "gcli_api", return_value=listing), \
+        with mock.patch.object(forge_gcli, "gcli_api", side_effect=[listing, []]), \
              mock.patch.object(issue_fairy, "list_open_prs", return_value=pulls):
             issues = issue_fairy.list_open_issues(args)
         self.assertEqual(
@@ -188,12 +188,13 @@ class DiscoveryFilterTests(unittest.TestCase):
         listing = [i for i in load_fixture("ffmpeg_issues_listing.json")
                    if "pulls/" not in str(i.get("html_url"))]
         args = make_args()
-        with mock.patch.object(issue_fairy, "gcli_api",
-                               return_value=listing) as api, \
+        with mock.patch.object(forge_gcli, "gcli_api",
+                               side_effect=[listing, []]) as api, \
              mock.patch.object(issue_fairy, "list_open_prs") as prs:
             issues = issue_fairy.list_open_issues(args)
         prs.assert_not_called()
-        self.assertIn("type=issues", api.call_args.args[1])
+        for call in api.call_args_list:
+            self.assertIn("type=issues", call.args[1])
         self.assertEqual(
             [i["number"] for i in issues],
             [23757, 23749, 23746, 23738, 23737],

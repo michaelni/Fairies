@@ -1143,8 +1143,8 @@ def scan_pass(db: filedb.Db, pr_ns: argparse.Namespace | None,
             reasons = {int(i["number"]): closure_reason_of(kind, i) for i in changed}
             closed = [i for i in changed if reasons[int(i["number"])]]
             if full_side:
-                items = fairy.list_open_prs(ns) if kind == "pr" \
-                    else issue_fairy.list_open_issues(ns)
+                items = (fairy.list_open_prs if kind == "pr"
+                         else issue_fairy.list_open_issues)(ns, serve_operator)
             else:
                 items = [i for i in changed if not reasons[int(i["number"])]
                          and ((db.get(filedb.ITEM_STATE, kind, str(i["number"])) or {})

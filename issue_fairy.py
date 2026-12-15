@@ -46,7 +46,7 @@ import argparse
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import urlencode
+from typing import Callable
 
 import gcli_cache
 from common import attachment_urls, parse_side_args
@@ -154,7 +154,9 @@ def parse_args(argv: list[str] | None = None, *, agent: bool = True,
     return args
 
 
-def list_open_issues(args: argparse.Namespace) -> list[ApiObject]:
+def list_open_issues(args: argparse.Namespace,
+                     between_pages: Callable[[], None] = lambda: None
+                     ) -> list[ApiObject]:
     """Open real issues.
 
     Where the forge's ``/issues`` listing takes the ``type=issues``
@@ -164,21 +166,15 @@ def list_open_issues(args: argparse.Namespace) -> list[ApiObject]:
     forgejo_export.py uses), at the price of an extra open-PR listing.
     """
     prefiltered = forge_gcli.issues_listing_takes_type_filter(args)
-    query = urlencode({"state": "open", "sort": "leastupdate", "limit": 100,
-                       **({"type": "issues"} if prefiltered else {})})
-    path = build_repo_path(args.owner, args.repo, f"/issues?{query}")
-    data = gcli_api(args, path, all_pages=True, verbose_threshold=1)
-    if not isinstance(data, list):
-        raise RuntimeError(f"expected list of issues, got {type(data).__name__}")
+    data = list(forge_gcli.walk_listing(
+        args, "issues", state="open", oldest_first=True,
+        between_pages=between_pages,
+        **({"type": "issues"} if prefiltered else {})))
     if prefiltered:
-        issues = [item for item in data if isinstance(item, dict)]
-        logger.debug("issue listing: %d issue(s)", len(issues))
-        return issues
-    pr_numbers = {pr["number"] for pr in list_open_prs(args)}
-    issues = [
-        item for item in data
-        if isinstance(item, dict) and item.get("number") not in pr_numbers
-    ]
+        logger.debug("issue listing: %d issue(s)", len(data))
+        return data
+    pr_numbers = {pr["number"] for pr in list_open_prs(args, between_pages)}
+    issues = [item for item in data if item.get("number") not in pr_numbers]
     logger.debug(
         "issue listing: %d item(s), %d after removing open PRs",
         len(data), len(issues),

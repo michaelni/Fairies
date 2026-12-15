@@ -899,12 +899,15 @@ def list_since(args: argparse.Namespace, endpoint: str, cutoff: datetime,
 
 
 def walk_listing(args: argparse.Namespace, endpoint: str, *, state: str,
-                 oldest_first: bool = False, **filters: str) -> Iterator[dict]:
+                 oldest_first: bool = False,
+                 between_pages: Callable[[], None] = lambda: None,
+                 **filters: str) -> Iterator[dict]:
     """``pulls`` / ``issues`` entries in ``state`` matching the query
     ``filters``, most recently updated first or, with ``oldest_first``,
     in creation order, which entries updated or created during the walk
     do not reorder. One gcli call per page, so GCLI_TIMEOUT_S bounds
-    each page rather than the whole listing."""
+    each page rather than the whole listing, and ``between_pages`` runs
+    before each further page is asked for."""
     params = _listing_params(args, 100 if _forge_type(args) == "github" else 50,
                              oldest_first=oldest_first)
     for page in count(1):
@@ -918,6 +921,7 @@ def walk_listing(args: argparse.Namespace, endpoint: str, *, state: str,
         if not data:
             return
         yield from (item for item in data if isinstance(item, dict))
+        between_pages()
 
 
 def newest_updated_at(args: argparse.Namespace, kind: str) -> str | None:

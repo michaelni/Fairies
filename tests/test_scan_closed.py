@@ -130,6 +130,21 @@ class WalkListingTests(unittest.TestCase):
                 self.assertIn(param, api.call_args.args[1])
 
 
+    def test_between_pages_runs_before_each_further_page(self) -> None:
+        ns = SimpleNamespace(owner="o", repo="r", forge_type="gitea")
+        order: list[str] = []
+
+        def api(args, path):
+            order.append(path.split("&")[1])
+            return [entry(1, "x")] if "page=1&" in path else []
+        with mock.patch.object(forge_gcli, "gcli_api", side_effect=api):
+            got = list(forge_gcli.walk_listing(
+                ns, "pulls", state="open",
+                between_pages=lambda: order.append("between")))
+        self.assertEqual([i["number"] for i in got], [1])
+        self.assertEqual(order, ["page=1", "between", "page=2"])
+
+
 class NewestUpdatedAtTests(unittest.TestCase):
     def test_one_entry_of_any_state_most_recent_first(self) -> None:
         ns = SimpleNamespace(owner="o", repo="r", forge_type="gitea")

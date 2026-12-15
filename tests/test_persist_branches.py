@@ -1170,11 +1170,13 @@ class SendPathBranchTests(unittest.TestCase):
         with mock.patch.object(branch_persist, "publish_branch_record",
                                return_value=open_prs[1]["head"]["ref"]), \
                 mock.patch.object(fairy, "list_open_prs",
-                                  return_value=open_prs), \
+                                  return_value=open_prs) as listing, \
                 mock.patch.object(fairy, "allow_maintainer_edit") as allow, \
                 mock.patch.object(fairy, "gcli_create_pr",
                                   side_effect=RuntimeError("already exists")):
             fairy.publish_decision_branches(args, _branch_decision(pr_record))
+        listed = listing.call_args.args[0]
+        self.assertEqual((listed.owner, listed.repo), ("mm", "ffmpeg"))
         allow.assert_called_once_with(args, "mm", "ffmpeg",
                                       open_prs[1]["number"])
 

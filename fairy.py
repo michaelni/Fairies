@@ -84,7 +84,7 @@ from dataclasses import asdict as dataclasses_asdict, dataclass, field, replace 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Iterable, NamedTuple, Sequence, TypeAlias
-from urllib.parse import urlencode, urljoin
+from urllib.parse import urljoin
 
 import branch_persist
 import ci_log
@@ -1043,8 +1043,8 @@ def publish_decision_branches(
         except RuntimeError as exc:
             open_pr_number = next(
                 (open_pr["number"]
-                 for open_pr in list_open_prs(args, owner=spec.owner,
-                                              repo=spec.forge_repo)
+                 for open_pr in list_open_prs(argparse.Namespace(**{
+                     **vars(args), "owner": spec.owner, "repo": spec.forge_repo}))
                  if isinstance(head := open_pr.get("head"), dict)
                  and head.get("ref") == forge_branch),
                 None)
@@ -1175,15 +1175,12 @@ def max_dt(values: Iterable[datetime | None]) -> datetime | None:
     return max((v for v in values if v is not None), default=None)
 
 
-def list_open_prs(args: argparse.Namespace, owner: str | None = None,
-                  repo: str | None = None) -> list[ApiObject]:
-    query = urlencode({"state": "open", "sort": "leastupdate", "limit": 100})
-    path = build_repo_path(owner or args.owner, repo or args.repo,
-                           f"/pulls?{query}")
-    data = gcli_api(args, path, all_pages=True, verbose_threshold=1)
-    if not isinstance(data, list):
-        raise RuntimeError(f"expected list of PRs, got {type(data).__name__}")
-    return [pr for pr in data if isinstance(pr, dict)]
+def list_open_prs(args: argparse.Namespace,
+                  between_pages: Callable[[], None] = lambda: None
+                  ) -> list[ApiObject]:
+    return list(forge_gcli.walk_listing(
+        args, "pulls", state="open", oldest_first=True,
+        between_pages=between_pages))
 
 
 

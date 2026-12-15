@@ -116,10 +116,11 @@ class AgentCase(unittest.TestCase):
     def scan(self, prs: list[dict], fetch=None, *, full: bool = True,
              changed=(), probe: str = "p1", writers=(),
              now: datetime = NOW) -> None:
-        """A pass: ``prs`` is the full open listing, ``changed`` what the
+        """A pass: ``prs`` is the full open listing or what lists it, ``changed`` what the
         forge updated since the last pass, ``probe`` its newest stamp,
         ``writers`` the logins with write access."""
-        with mock.patch.object(fairy, "list_open_prs", return_value=prs), \
+        with mock.patch.object(fairy, "list_open_prs", **(
+                    {"side_effect": prs} if callable(prs) else {"return_value": prs})), \
                 forge_listing(probe, changed, writers) as self.since, \
                 mock.patch.object(fairy, "get_pr",
                                   side_effect=fetch or (lambda ns, n: make_pr(n))), \
@@ -818,6 +819,20 @@ class ReuseTests(AgentCase):
             self.scan([make_pr(1), make_pr(2)],
                       fetch=lambda ns, n: dict(make_pr(n), state="open"))
         self.assertEqual(seen, [(1, "outgoing"), (2, "posted")])
+
+    def test_outgoing_is_served_between_the_pages_of_the_open_listing(self) -> None:
+        """A y pressed during the listing must not wait for its end."""
+        def list_open_prs(ns, between_pages):
+            self.db.push("outgoing", "pr", "5", verdict_ticket(5))
+            between_pages()
+            self.assertEqual(self.db.find("pr", "5"), "posted")
+            return []
+
+        with mock.patch.object(fairy, "submit_decision_action",
+                               return_value=None):
+            self.scan(list_open_prs,
+                      fetch=lambda ns, n: dict(make_pr(n), state="open"))
+        self.assertEqual(self.db.find("pr", "5"), "posted")
 
     def test_answering_a_request_does_not_post_a_verdict_on_its_closed_item(self) -> None:
         self.ns.force_review_non_open = True

@@ -1829,10 +1829,12 @@ def main() -> int:
                                halt, marker)
                 schedule_scan()
             elif (full := scan_due()) is not None:
-                one_pass(db, pr_ns, issue_ns, args, full=full)
+                try:
+                    one_pass(db, pr_ns, issue_ns, args, full=full)
+                finally:
+                    if full:
+                        next_full = time.monotonic() + FULL_PASS_S
                 scan_accepted.unlink(missing_ok=True)
-                if full:
-                    next_full = time.monotonic() + FULL_PASS_S
             elif any(consume_requests(db).values()):
                 requests_pass(db, pr_ns, issue_ns, args)
             else:

@@ -2780,7 +2780,9 @@ class LoopTests(unittest.TestCase):
         def one_pass(*args, full: bool) -> None:
             calls.append(full)
             outcome = outcomes[min(len(calls) - 1, len(outcomes) - 1)]
-            if outcome is not None:
+            if callable(outcome):
+                outcome()
+            elif outcome is not None:
                 raise outcome
 
         wake = mock.Mock()
@@ -2822,11 +2824,19 @@ class LoopTests(unittest.TestCase):
             self.run_main("--loop 0.01", [None, None, _StopLoop()])
         self.assertEqual(self.calls, [True, True, True])
 
-    def test_a_failed_full_pass_is_retried_as_a_full_one(self) -> None:
+    def test_a_failed_full_pass_is_not_repeated_before_the_hour(self) -> None:
         with self.assertRaises(_StopLoop):
             self.run_main("--loop 0.01", [RuntimeError("forge 500"), None,
                                           _StopLoop()])
-        self.assertEqual(self.calls, [True, True, False])
+        self.assertEqual(self.calls, [True, False, False])
+
+    def test_the_hour_starts_when_the_full_pass_ends(self) -> None:
+        import time
+        with mock.patch.object(agent, "FULL_PASS_S", 0.2), \
+                self.assertRaises(_StopLoop):
+            self.run_main("--loop 0.01", [lambda: time.sleep(0.3), None,
+                                          _StopLoop()])
+        self.assertEqual(self.calls, [True, False, False])
 
     def test_a_failed_pass_does_not_kill_the_daemon(self) -> None:
         """A transient forge/gcli error costs one interval, not the

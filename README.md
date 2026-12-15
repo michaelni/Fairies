@@ -54,7 +54,8 @@ or when a watch cannot be set up (logged), they poll every second:
   or take 10%, at random) one listing per side asks the forge for
   its updates since the last pass, and the pass covers those, or
   everything hourly (CI results and
-  expiring waits move nothing on the forge), so N can be a few
+  expiring waits move nothing on the forge; the CI of a skipped PR
+  that all passed is asked for once a day), so N can be a few
   seconds. Default is one full pass (cron style); `--drain N` runs the worker inline for a
   self-contained one-shot, N tickets concurrently; `--dry-run` logs
   what would be posted. Side options on its command line override the

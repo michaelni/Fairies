@@ -1184,8 +1184,8 @@ def scan_pass(db: filedb.Db, pr_ns: argparse.Namespace | None,
             before = now - timedelta(days=ns.workset_retention_days)
             for state in ("posted", "skipped", "cancelled", "error",
                           filedb.SUPERSEDED_STATE):
-                db.prune(state, before, keep=open_set, kinds={kind},
-                         key=lambda kn: (kn[0], filedb.forge_number(kn[1])))
+                db.prune(state, before, kinds={kind}, keep=lambda k, number:
+                         (k, filedb.forge_number(number)) in open_set)
 
 
 def ticket_decision(kind: str, number, ticket: dict) -> fairy.Decision | None:

@@ -536,18 +536,15 @@ class Db:
         return recovered
 
     def prune(self, state: str, before: datetime,
-              keep: set[tuple[str, TicketId]] = frozenset(),
-              key=None, kinds=None) -> int:
+              keep: Callable[[str, TicketId], bool] = lambda kind, number: False,
+              kinds=None) -> int:
         """Delete ``state`` items whose last transition predates
-        ``before``, except those whose ``key((kind, number))`` (default:
-        identity) is in ``keep`` (e.g. still-open items whose archived
-        verdict is backoff memory)."""
+        ``before``, except those ``keep(kind, number)`` holds for (e.g.
+        still-open items whose archived verdict is backoff memory)."""
         removed = 0
         for kind, number in self.list_state(state):
             if kinds is not None and kind not in kinds:
                 continue  # another agent's kind: its open-set, its call
-            if (key((kind, number)) if key else (kind, number)) in keep:
-                continue
             data = self.get(state, kind, number)
             if data is None:
                 continue
@@ -560,8 +557,10 @@ class Db:
                 # hand-edited naive timestamp: comparing it with the
                 # aware cutoff would TypeError and kill the pass
                 when = when.replace(tzinfo=timezone.utc)
-            if when < before:
+            if when < before and not keep(kind, number):
                 with self.lock(kind, number):
+                    if self.get(state, kind, number) != data:
+                        continue
                     self.path(state, kind, number).unlink(missing_ok=True)
                     removed += 1
                     logger.info("pruned %s/%s-%s (settled since %s)",

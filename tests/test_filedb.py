@@ -258,8 +258,7 @@ class LeaseSplitTests(DbCase):
         try:
             start = _t.monotonic()
             removed = self.db.prune(
-                "posted", datetime.now(timezone.utc) - timedelta(days=14),
-                keep=set())
+                "posted", datetime.now(timezone.utc) - timedelta(days=14))
             self.assertLess(_t.monotonic() - start, 2.0)
             self.assertEqual(removed, 1)
             self.assertIsNone(self.db.try_pop("llm", "pr", "5"))
@@ -487,10 +486,26 @@ class PruneTests(DbCase):
         cutoff = datetime.now(timezone.utc) - timedelta(days=14)
         self.assertEqual(self.db.prune("posted", cutoff), 1)
         # pr-3 is old but kept: its skip verdict is backoff memory
-        self.assertEqual(self.db.prune("skipped", cutoff, keep={("pr", "3")}), 0)
+        self.assertEqual(self.db.prune(
+            "skipped", cutoff, keep=lambda kind, number: number == "3"), 0)
         self.assertIsNone(self.db.get("posted", "pr", "1"))
         self.assertIsNotNone(self.db.get("posted", "pr", "2"))
         self.assertIsNotNone(self.db.get("skipped", "pr", "3"))
+
+    def test_prune_spares_an_item_that_changed_while_keep_was_asked(self) -> None:
+        self.db.push("skipped", "pr", "4", {})
+        data = self.db.get("skipped", "pr", "4")
+        data["state_changed_at"] = (
+            datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+        self.db.write(self.db.path("skipped", "pr", "4"), data)
+
+        def keep(kind, number) -> bool:
+            self.db.try_move("skipped", "skipped", kind, number,
+                             mutate=lambda d: d.update(snoozed=True))
+            return False
+        cutoff = datetime.now(timezone.utc) - timedelta(days=14)
+        self.assertEqual(self.db.prune("skipped", cutoff, keep=keep), 0)
+        self.assertTrue(self.db.get("skipped", "pr", "4")["snoozed"])
 
 
 if __name__ == "__main__":

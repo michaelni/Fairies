@@ -1109,10 +1109,41 @@ class LifecycleTests(AgentCase):
             self.age(state, "pr", "1", hours=24 * 30)
             self.age(state, "pr", "99", hours=24 * 30)
         self.prepare.side_effect = lambda ns, pr, **kw: gate_skip(pr)
-        self.scan([make_pr(1)])
+        self.scan([make_pr(1)], fetch=lambda ns, n: {**make_pr(n), "state": "closed"})
         for state in ("posted", filedb.SUPERSEDED_STATE):
             self.assertIsNotNone(self.db.get(state, "pr", "1"))
             self.assertIsNone(self.db.get(state, "pr", "99"))
+
+    def test_old_tickets_are_pruned_only_when_the_item_left_the_forge(self) -> None:
+        fates = {1: {**make_pr(1), "state": "open"},
+                 2: RuntimeError("timed out after 300 seconds"),
+                 3: RuntimeError("request to u failed with code 404: API error: x"),
+                 4: {**make_pr(4), "state": "closed"}}
+        for number in fates:
+            for state in ("posted", "skipped"):
+                self.db.push(state, "pr", str(number), {})
+                self.age(state, "pr", str(number), hours=24 * 30)
+
+        def fate(ns, number):
+            if isinstance(fates[number], Exception):
+                raise fates[number]
+            return fates[number]
+        fetch = mock.Mock(side_effect=fate)
+        self.scan([], fetch=fetch)
+        self.assertEqual({number: self.db.find("pr", str(number)) is not None
+                          for number in fates},
+                         {1: True, 2: True, 3: False, 4: False})
+        self.assertEqual(sorted(call.args[1] for call in fetch.call_args_list),
+                         [1, 2, 3, 4])
+
+    def test_a_snapshot_saying_closed_prunes_without_a_fetch(self) -> None:
+        self.db.push("posted", "pr", "9", {})
+        self.age("posted", "pr", "9", hours=24 * 30)
+        self.db.push(filedb.ITEM_STATE, "pr", "9", {"state": "merged"})
+        fetch = mock.Mock()
+        self.scan([], fetch=fetch)
+        fetch.assert_not_called()
+        self.assertIsNone(self.db.get("posted", "pr", "9"))
 
     def test_each_side_prunes_by_its_own_retention(self) -> None:
         self.ns.workset_retention_days = 30.0
@@ -1125,6 +1156,8 @@ class LifecycleTests(AgentCase):
                 mock.patch.object(issue_fairy, "list_open_issues",
                                   return_value=[]), \
                 forge_listing(), \
+                mock.patch.object(issue_fairy, "get_issue",
+                                  return_value={"number": 9, "state": "closed"}), \
                 mock.patch.object(forge_gcli, "self_login",
                                   return_value="fairy"), \
                 mock.patch.object(agent.gcli_cache, "load_cache",

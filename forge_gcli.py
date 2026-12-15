@@ -146,6 +146,7 @@ __all__ = [
     "gcli_create_pr",
     "gcli_prefix",
     "issues_listing_takes_type_filter",
+    "item_gone",
     "list_since",
     "walk_listing",
     "newest_updated_at",
@@ -421,6 +422,14 @@ def load_json(stdout: str, *, context: str) -> JsonValue:
 
 
 _GATEWAY_ERROR = re.compile(r"failed with code 50[234]\b")
+
+
+def item_gone(fetch_error: Exception) -> bool:
+    """Whether the failed fetch of a pull request or issue says the
+    forge has none of that number: 404 on Forgejo/Gitea (the instances'
+    swagger), 404 or, for a deleted issue, 410 on GitHub
+    (https://docs.github.com/en/rest/issues/issues#get-an-issue)."""
+    return bool(re.search(r"failed with code 4(04|10)\b", str(fetch_error)))
 
 
 def gcli_api(

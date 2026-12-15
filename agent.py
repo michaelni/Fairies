@@ -72,7 +72,7 @@ from threading import Event
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import replace as dataclasses_replace
 from datetime import datetime, timedelta, timezone
-from functools import partial
+from functools import lru_cache, partial
 from pathlib import Path
 
 import author_settle
@@ -925,6 +925,26 @@ def closure_reason(db: filedb.Db, ns: argparse.Namespace, kind: str,
     return closure_reason_of(kind, item)
 
 
+def left_the_forge(db: filedb.Db, ns: argparse.Namespace, kind: str,
+                   number: int) -> bool:
+    """Whether the item is closed, merged or deleted: by its snapshot
+    when that says closed or merged, else by one request for the item.
+    A request that fails for another reason says it is not."""
+    snapshot = db.get(filedb.ITEM_STATE, kind, str(number)) or {}
+    if snapshot.get("state") in ("closed", "merged"):
+        return True
+    try:
+        item = fairy.get_pr(ns, number) if kind == "pr" \
+            else issue_fairy.get_issue(ns, number)
+    except Exception as exc:
+        if forge_gcli.item_gone(exc):
+            return True
+        logger.warning("%s #%s is not in the open listing and its "
+                       "fetch failed: %s", kind, number, exc)
+        return False
+    return closure_reason_of(kind, item) is not None
+
+
 def cancel_tickets(db: filedb.Db, kind: str,
                    closure: Callable[[int], str | None]) -> None:
     """Cancel the live tickets of ``kind`` whose forge number
@@ -1178,6 +1198,8 @@ def scan_pass(db: filedb.Db, pr_ns: argparse.Namespace | None,
         if state not in ("requests", "llm"):
             db.reap(state, None)
     if full and full_kinds == kinds:  # prune's keep-set is kind-blind
+        gone = lru_cache(None)(lambda kind, number: left_the_forge(
+            db, sides[kind], kind, number))
         for ns, kind in ((pr_ns, "pr"), (issue_ns, "issue")):
             if ns is None:
                 continue
@@ -1185,7 +1207,8 @@ def scan_pass(db: filedb.Db, pr_ns: argparse.Namespace | None,
             for state in ("posted", "skipped", "cancelled", "error",
                           filedb.SUPERSEDED_STATE):
                 db.prune(state, before, kinds={kind}, keep=lambda k, number:
-                         (k, filedb.forge_number(number)) in open_set)
+                         (k, n := filedb.forge_number(number)) in open_set
+                         or not gone(k, n))
 
 
 def ticket_decision(kind: str, number, ticket: dict) -> fairy.Decision | None:

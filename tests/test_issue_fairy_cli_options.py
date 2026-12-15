@@ -231,6 +231,7 @@ class IssueWorksetRetentionDaysTests(IssueScanCase):
 
     def settled_survives(self, flags: str, age_days: float) -> bool:
         self.db.push("posted", "issue", "99", {"title": "long closed"})
+        self.db.push(filedb.ITEM_STATE, "issue", "99", {"state": "closed"})
         data = self.db.get("posted", "issue", "99")
         data["state_changed_at"] = (NOW - timedelta(days=age_days)).isoformat()
         self.db.write(self.db.path("posted", "issue", "99"), data)

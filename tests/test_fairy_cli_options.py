@@ -377,6 +377,7 @@ class WorksetRetentionDaysTests(ScanCase):
 
     def settled_survives(self, flags: str, age_days: float) -> bool:
         self.db.push("posted", "pr", "99", {"title": "long merged"})
+        self.db.push(filedb.ITEM_STATE, "pr", "99", {"state": "merged"})
         data = self.db.get("posted", "pr", "99")
         data["state_changed_at"] = (
             NOW - timedelta(days=age_days)).isoformat()

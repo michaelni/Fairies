@@ -55,6 +55,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import podman_host as lc  # noqa: E402
+from test_service_log import use_own_log  # noqa: E402
 
 AGENT = REPO_ROOT / "containers" / "fairy_agent.py"
 HOST = lc.RemoteHost("fairy@h")
@@ -161,6 +162,48 @@ class RemoteHostTests(unittest.TestCase):
             with self.assertRaisesRegex(lc.HostUnresponsive, "^ssh cannot reach fairy@h: "):
                 lc.run_on_remote_host(HOST, "podman", "image", "exists", "img")
 
+    def test_twenty_commands_for_a_host_that_is_down_make_one_attempt(self) -> None:
+        use_own_log(self)
+        no_route = _completed(
+            255, stderr=b"ssh: connect to host h port 22: No route to host")
+        with mock.patch.object(lc.subprocess, "run", return_value=no_route) as run, \
+                self.assertLogs(lc.service_log.logger, "WARNING"):
+            for _ in range(20):
+                with self.assertRaises(lc.HostUnresponsive):
+                    lc.run_on_remote_host(HOST, "podman", "image", "exists", "img")
+        self.assertEqual([_ssh("podman image exists img"), _ssh("true")],
+                         [call.args[0] for call in run.call_args_list])
+
+    def test_a_command_that_timed_out_on_a_host_that_answers_holds_nothing(self) -> None:
+        use_own_log(self)
+        with mock.patch.object(lc.subprocess, "run", side_effect=[
+                subprocess.TimeoutExpired("ssh", 1.0), _completed(0),
+                _completed(0, stdout=b"ok")]):
+            with self.assertRaises(lc.HostUnresponsive):
+                lc.run_on_remote_host(HOST, "sleep", "9")
+            self.assertEqual(b"ok", lc.run_on_remote_host(HOST, "true").stdout)
+
+    def test_a_command_that_timed_out_on_a_host_that_is_down_holds_it(self) -> None:
+        use_own_log(self)
+        with mock.patch.object(lc.subprocess, "run", side_effect=[
+                subprocess.TimeoutExpired("ssh", 1.0),
+                subprocess.TimeoutExpired("ssh", 30.0)]) as run, \
+                self.assertLogs(level="WARNING"):
+            for _ in range(2):
+                with self.assertRaises(lc.HostUnresponsive):
+                    lc.run_on_remote_host(HOST, "sleep", "9")
+        self.assertEqual(2, run.call_count)
+
+    def test_a_host_that_is_down_holds_no_other_host(self) -> None:
+        use_own_log(self)
+        other = lc.RemoteHost("fairy@other")
+        with mock.patch.object(lc.subprocess, "run", side_effect=[
+                _completed(255), _completed(255), _completed(0, stdout=b"ok")]), \
+                self.assertLogs(lc.service_log.logger, "WARNING"):
+            with self.assertRaises(lc.HostUnresponsive):
+                lc.run_on_remote_host(HOST, "true")
+            self.assertEqual(b"ok", lc.run_on_remote_host(other, "true").stdout)
+
     def test_run_on_remote_host_reuses_the_connection_of_an_ended_command(self) -> None:
         with tempfile.TemporaryDirectory() as control_dir, \
                 mock.patch.object(lc, "_CONNECTIONS_POOLABLE", True), \
@@ -179,6 +222,7 @@ class RemoteHostTests(unittest.TestCase):
                 mock.patch.object(lc, "_CONNECTIONS_POOLABLE", True), \
                 mock.patch.object(lc, "_SSH_CONTROL_DIR", Path(control_dir)), \
                 mock.patch.object(lc, "_idle_control_paths", {}), \
+                mock.patch.object(lc, "_ssh_reaches", return_value=False), \
                 mock.patch.object(lc.subprocess, "run", side_effect=[
                     subprocess.TimeoutExpired("ssh", 1.0), _completed(0),
                     _completed(0)]) as run:
@@ -242,7 +286,8 @@ class RemoteHostTests(unittest.TestCase):
                 return super().wait(timeout)
 
         with mock.patch.object(lc.subprocess, "Popen",
-                               return_value=_HangingPopen(b"")):
+                               return_value=_HangingPopen(b"")), \
+                mock.patch.object(lc, "_ssh_reaches", return_value=False):
             with self.assertRaisesRegex(lc.HostUnresponsive, "^fairy@h did not answer "
                                         "within 1s: git bundle create -$"):
                 lc.run_on_remote_host(HOST, "git", "bundle", "create", "-",
@@ -700,7 +745,8 @@ class OrphanReaperTests(ContainerStateHarness, unittest.TestCase):
     def test_reap_leaves_a_host_that_does_not_answer_for_a_later_run(self) -> None:
         ended = [self._owner_file("ended1"), self._owner_file("ended2")]
         with mock.patch.object(lc.subprocess, "run",
-                               side_effect=subprocess.TimeoutExpired("ssh", 60)) as run:
+                               side_effect=subprocess.TimeoutExpired("ssh", 60)) as run, \
+                mock.patch.object(lc, "_ssh_reaches", return_value=False):
             with self.assertLogs(lc.logger, "WARNING") as logs:
                 lc.reap_orphaned_containers(HOST)
         self.assertEqual(1, run.call_count)

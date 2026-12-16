@@ -40,6 +40,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import git_util
+from test_service_log import use_own_log
 
 SHA_A, SHA_MERGE, PARENT = "a" * 40, "b" * 40, "c" * 40
 
@@ -98,10 +99,22 @@ class RemoteDefaultBranchTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "no HEAD branch"):
                 git_util.git_remote_default_branch(Path("repo"), "u")
 
+    def test_a_remote_that_is_down_is_not_asked_again_at_once(self) -> None:
+        use_own_log(self)
+        with mock.patch.object(git_util.subprocess, "run", return_value=mock.Mock(
+                returncode=128, stdout="https://forge/r.git\n", stderr="error: 502")) as run, \
+                self.assertLogs(git_util.service_log.logger, "WARNING") as logs:
+            for _ in range(20):
+                with self.assertRaises(git_util.RemoteUnresponsive):
+                    git_util.git_remote_default_branch(Path("repo"), "fforge")
+        self.assertEqual(1, sum("--symref" in call.args[0] for call in run.call_args_list))
+        self.assertIn("git https://forge/r.git: did not answer", logs.output[0])
+
     def test_a_remote_that_lists_nothing_is_unresponsive(self) -> None:
         for outcome in ({"return_value": mock.Mock(returncode=128, stdout="",
                                                    stderr="fatal: unable to access 'u'")},
-                        {"side_effect": git_util.subprocess.TimeoutExpired("git", 60.0)}):
+                        {"side_effect": [mock.Mock(stdout="u"),
+                                         git_util.subprocess.TimeoutExpired("git", 60.0)]}):
             with mock.patch.object(git_util.subprocess, "run", **outcome):
                 with self.assertRaises(git_util.RemoteUnresponsive):
                     git_util.git_remote_default_branch(Path("repo"), "u")

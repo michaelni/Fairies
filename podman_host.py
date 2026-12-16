@@ -77,6 +77,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO, Callable, Iterator, Sequence
 
+import service_log
 from common import (JsonObject, default_cache_path, printable,
                     tagged_thread_name)
 
@@ -566,10 +567,14 @@ def run_on_remote_host(
     output stream and fails closed on overrun (``ContainerInfraError``)
     -- for commands whose output an untrusted container controls.
     ``input_bytes`` is the command's stdin. Raises ``HostUnresponsive``
-    when the command does not complete within ``timeout_s`` or ssh
-    cannot reach the host.
+    when the command does not complete within ``timeout_s``, ssh
+    cannot reach the host, or ``service_log`` holds the host.
     """
     logged_cmd = _CONTAINER_ID_TAIL.sub("", f"{host.ssh_dest} {shlex.join(remote_argv)}")
+    if retry_at := service_log.begin_attempt(_service(host)):
+        raise HostUnresponsive(
+            f"{host.ssh_dest} did not answer; its next attempt is in "
+            f"{retry_at - time.time():.0f}s")
     try:
         with pooled_connection(host) as pooled:
             if max_output_bytes is not None:
@@ -582,11 +587,17 @@ def run_on_remote_host(
                                       label="ssh", logged_cmd=logged_cmd,
                                       input_bytes=input_bytes)
     except subprocess.TimeoutExpired as exc:
+        service_log.end_attempt(_service(host), _ssh_reaches(host))
         raise HostUnresponsive(
             f"{host.ssh_dest} did not answer within {timeout_s:.0f}s: "
             f"{shlex.join(remote_argv)}") from exc
     raise_if_unreachable(host, result.returncode, result.stderr_text)
+    service_log.end_attempt(_service(host), True)
     return result
+
+
+def _service(host: RemoteHost) -> str:
+    return f"ssh {host.ssh_dest}:{host.port or 22}"
 
 
 def raise_if_unreachable(host: RemoteHost, ssh_returncode: int,
@@ -594,6 +605,7 @@ def raise_if_unreachable(host: RemoteHost, ssh_returncode: int,
     """Raises ``HostUnresponsive`` when an ssh to ``host`` exited with
     ssh's own error status and ssh cannot reach the host."""
     if ssh_returncode == SSH_ERROR_EXIT and not _ssh_reaches(host):
+        service_log.end_attempt(_service(host), False)
         raise HostUnresponsive(
             f"ssh cannot reach {host.ssh_dest}: {ssh_stderr}")
 

@@ -33,7 +33,7 @@ Thin wrappers around ``git show`` / ``git rev-parse HEAD`` /
 ``git ls-tree`` used wherever we need to read from a local checkout
 without bringing in a full git library.
 
-This is a leaf module: it has no in-repo dependencies.
+Its only in-repo dependency is ``service_log``.
 """
 
 from __future__ import annotations
@@ -41,8 +41,11 @@ from __future__ import annotations
 import os
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import NamedTuple, Sequence
+
+import service_log
 
 # Remote names a deployment's checkouts use for the forge, in probe
 # order: fairy's own mirror setups name it fforge, plain clones origin.
@@ -284,15 +287,25 @@ def git_remote_default_branch(repo_root: Path, remote_url: str,
                               timeout_s: float = 60.0) -> str:
     """The branch ``remote_url``'s HEAD points at, per ``git ls-remote
     --symref``; RemoteUnresponsive when the remote lists nothing within
-    ``timeout_s``, RuntimeError when it advertises no HEAD branch."""
+    ``timeout_s`` or ``service_log`` holds it, RuntimeError when it
+    advertises no HEAD branch."""
+    service = "git " + subprocess.run(
+        ["git", "-C", str(repo_root), "ls-remote", "--get-url", remote_url],
+        check=False, text=True, capture_output=True).stdout.strip() or remote_url
+    if retry_at := service_log.begin_attempt(service):
+        raise RemoteUnresponsive(
+            f"{remote_url} did not answer; its next attempt is in "
+            f"{retry_at - time.time():.0f}s")
     try:
         cp = subprocess.run(
             ["git", "-C", str(repo_root), "ls-remote", "--symref", remote_url, "HEAD"],
             check=False, text=True, capture_output=True, timeout=timeout_s,
         )
     except subprocess.TimeoutExpired as exc:
+        service_log.end_attempt(service, False)
         raise RemoteUnresponsive(
             f"git ls-remote {remote_url} did not answer within {timeout_s:.0f}s") from exc
+    service_log.end_attempt(service, cp.returncode == 0)
     if cp.returncode != 0:
         raise RemoteUnresponsive(
             f"git ls-remote {remote_url} failed: {cp.stderr.strip()}")

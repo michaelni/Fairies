@@ -85,6 +85,7 @@ from typing import Iterable, NamedTuple, Sequence
 from openai import OpenAI
 
 from common import (
+    default_cache_path,
     EXIT_REVIEW_HELD,
     EXIT_REVIEW_HALTED,
     EXIT_TURN_FAILED,
@@ -102,6 +103,7 @@ from git_util import (FORGE_REMOTES, RemoteUnresponsive, git_changed_paths, git_
 from account_fallback import Outcome
 import concurrency
 import llm_review_api
+import service_log
 from llm_review_api import (
     EXIT_BAD_MODEL_OUTPUT,
     REPRO_REFUSE,
@@ -2156,4 +2158,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    service_log.use(default_cache_path("service_log"))
     raise SystemExit(main())

@@ -394,6 +394,10 @@ allowance is spent, until the provider refuses.
 `:peak-hours=6-10/mon-fri` skips a reviewer in those hours (UTC, days
 optional).
 
+`:mandatory=yes` on a draft reviewer makes the review wait while that
+reviewer's hosts do not answer; without it the review goes on without
+that reviewer. In `A|B` it is given on `A`.
+
 `:api-key-env=VAR` takes the API key of an `openai:`, `anthropic:`, `zai:`,
 `openrouter:` or `gemini:` reviewer from `VAR`. An `openai:` reviewer on
 another key has no vector store search.

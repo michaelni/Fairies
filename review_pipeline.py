@@ -64,6 +64,7 @@ from llm_review_api import (
     ensure_account,
     review_with_turn_retries,
     run_parallel,
+    when_served,
 )
 from openai_common import API_KEY_ENV as OPENAI_API_KEY_ENV
 from openai_reviewer import (
@@ -141,6 +142,8 @@ def _reviewer_on_account(
     the provider refuses.
     ``peak-hours=START-END[/DAY-DAY]`` are the hours, in UTC, the reviewer
     does not run in (``PeakHours.parse``).
+    ``mandatory=yes`` makes the review wait for the reviewer while its
+    hosts do not answer, where it otherwise goes on without it.
     Other options select a credential other than the deployment default, so
     one spec can name e.g. the same codex model on a different login:
     ``codex-home=DIR`` / ``agy-home=DIR`` / ``grok-home=DIR`` /
@@ -222,6 +225,9 @@ def _reviewer_on_account(
                       if "peak-hours" in options else None)
     except ValueError as exc:
         raise SystemExit(f"--model {spec!r}: peak-hours: {exc}")
+    mandatory = options.pop("mandatory", "no")
+    if mandatory not in ("yes", "no"):
+        raise SystemExit(f"--model {spec!r}: mandatory is yes or no, not {mandatory!r}")
     if options:
         raise SystemExit(
             f"--model {spec!r}: unsupported option(s): {', '.join(sorted(options))}"
@@ -305,6 +311,7 @@ def _reviewer_on_account(
         raise SystemExit(f"--model {spec!r}: unknown provider {provider!r} (use openai/anthropic/zai/openrouter/gemini/chat-completions/codex/agy/grok/claude)")
     reviewer.allowance_limit = allowance_limit
     reviewer.peak_hours = peak_hours
+    reviewer.mandatory = mandatory == "yes"
     return reviewer
 
 
@@ -349,9 +356,9 @@ def vet_review(vetter: Reviewer, ctx: ReviewContext) -> dict[str, object]:
     hold with the failure as its reason."""
     for _ in range(2):
         try:
-            result = review_with_turn_retries(
+            result = when_served(ctx.sleep, lambda: review_with_turn_retries(
                 vetter, ctx, TURN_FAILED_VETTER_ATTEMPTS,
-                lambda reviewer, ctx: reviewer.run(ctx))
+                lambda reviewer, ctx: reviewer.run(ctx)))
         except ContainerInfraError:
             raise
         except Exception as exc:
@@ -392,10 +399,11 @@ def review_pr(
     if combiner is not None:
         ensure_account(combiner)
     if len(model_reviewers) == 1:
-        drafts = [review_with_turn_retries(
-            model_reviewers[0], ctx, TURN_FAILED_REVIEWER_ATTEMPTS)]
+        drafts = [when_served(ctx.sleep, lambda: review_with_turn_retries(
+            model_reviewers[0], ctx, TURN_FAILED_REVIEWER_ATTEMPTS))]
     else:
-        drafts = run_parallel(model_reviewers, ctx, on_progress)
+        drafts = when_served(ctx.sleep, lambda: run_parallel(
+            model_reviewers, ctx, on_progress))
     ctx.drafts.extend(drafts)
     if on_drafts is not None:
         on_drafts(drafts)
@@ -407,6 +415,7 @@ def review_pr(
         final = drafts[0]
     else:
         logger.info("combine stage: %s merging %d draft(s)", combiner.name, len(drafts))
-        final = review_with_turn_retries(combiner, ctx, TURN_FAILED_COMBINER_ATTEMPTS)
+        final = when_served(ctx.sleep, lambda: review_with_turn_retries(
+            combiner, ctx, TURN_FAILED_COMBINER_ATTEMPTS))
     fixed = hide_scope_block(final.message)
     return final if fixed == final.message else replace(final, message=fixed)

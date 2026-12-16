@@ -83,6 +83,7 @@ EXIT_REVIEW_STOPPED_BY_HALT_FILE = 7
 # the ticket waits in queued/ until then.
 EXIT_REVIEW_HELD = 8
 UNRESPONSIVE_HOST_HOLD_S = 4 * 60
+SERVICE_POLL_S = 5
 
 # Per-request timeout of the reviewers' https clients, far above the
 # longest single model call observed (135s).

@@ -114,6 +114,7 @@ from llm_review_api import (
     Review,
     ReviewContext,
     Reviewer,
+    when_served,
 )
 import branch_persist
 import review_pipeline
@@ -235,8 +236,10 @@ def parse_args() -> argparse.Namespace:
              "--task issue takes no prompt. Every reviewer option takes "
              "'A|B' to run B while the allowance of A's account is used up, "
              "':allowance-limit=0.9' to use only that share of it (above 1: "
-             "until the provider refuses), and "
-             "':peak-hours=6-10/mon-fri' to not run in those hours (UTC).",
+             "until the provider refuses), "
+             "':peak-hours=6-10/mon-fri' to not run in those hours (UTC), and "
+             "':mandatory=yes' to wait for its hosts when they do not answer, "
+             "where the review otherwise goes on without it.",
     )
     p.add_argument(
         "--extra-model",
@@ -1558,9 +1561,12 @@ def main() -> int:
     persist_base_shas: dict[str, list[str]] = {}
     inherited_branches: list[JsonObject] = []
 
-    def mark_unavailable(label: str, cause: podman_host.HostUnresponsive) -> None:
+    def set_available(label: str, available: bool) -> None:
         index = [m.label for m in machines].index(label)
-        machines[index] = replace(machines[index], available=False)
+        machines[index] = replace(machines[index], available=available)
+
+    def mark_unavailable(label: str, cause: podman_host.HostUnresponsive) -> None:
+        set_available(label, False)
         logger.warning("machine %s is unavailable to this review: %s", label, cause)
 
     def unavailable(label: str) -> podman_host.HostUnresponsive:
@@ -1597,9 +1603,11 @@ def main() -> int:
         label: str,
     ) -> tuple[podman_host.ContainerShellSession, str]:
         spec = next(m for m in machines if m.label == label)
-        if not spec.available:
+        if not spec.available and any(m.available for m in machines):
             raise unavailable(label)
         try:
+            if not spec.available:
+                prepare_machine(spec)
             handle, session, transcript = open_review_container_shell(
                 spec, podman_repo_specs, args, session_commands,
             )
@@ -1615,6 +1623,7 @@ def main() -> int:
         except podman_host.HostUnresponsive as exc:
             mark_unavailable(label, exc)
             raise unavailable(label) from exc
+        set_available(label, True)
         return session, transcript
 
     def close_machine_shells(
@@ -1693,9 +1702,16 @@ def main() -> int:
         podman_host.pause_container(session_handles[id(session)])
         shell_tool.halt()
 
+    def sleep_unless_cancelled(seconds: float) -> None:
+        shell_tool.abort_if_cancelled()
+        time.sleep(seconds)
+
     openai_accounts: list[OpenAIResources] = []
     try:
-        project_facts = read_project_facts(repo_root, args.project_facts)
+        project_facts = when_served(
+            sleep_unless_cancelled,
+            lambda: read_project_facts(repo_root, args.project_facts),
+            RemoteUnresponsive)
         logger.debug(
             "project facts loaded from %s (%d bytes)",
             args.project_facts, len(project_facts),
@@ -1753,13 +1769,21 @@ def main() -> int:
             session_commands = [
                 substitute_session_command(c, request) for c in args.session_command
             ]
-            while True:
-                machines.sort(key=lambda m: not m.available)
-                try:
-                    transcript_session, session_transcript = open_stage_shell(machines[0].label)
-                    break
-                except shell_tool.MachineUnavailable:
-                    pass
+            def open_on_a_machine() -> tuple[podman_host.ContainerShellSession, str]:
+                """A shell on the first machine that answers, each tried once."""
+                for _ in list(machines):
+                    machines.sort(key=lambda m: not m.available)
+                    try:
+                        return open_stage_shell(machines[0].label)
+                    except shell_tool.MachineUnavailable:
+                        pass
+                    except podman_host.HostUnresponsive as exc:
+                        machines.append(machines.pop(0))
+                        none_answers = exc
+                raise none_answers
+
+            transcript_session, session_transcript = when_served(
+                sleep_unless_cancelled, open_on_a_machine)
             if not args.shared_containers:
                 close_machine_shells([transcript_session])
 
@@ -1860,6 +1884,7 @@ def main() -> int:
             report_poisoned=report_poisoned if args.podman else None,
             collect_branches=(
                 collect_review_branches if args.persist_branches else None),
+            sleep=sleep_unless_cancelled,
         )
         openai_resources = openai_account(OPENAI_API_KEY_ENV)
         openai_resources.other_accounts = {
@@ -1919,6 +1944,7 @@ def main() -> int:
                 open_shell=open_stage_shell if args.podman else None,
                 close_shells=close_stage_shells if args.podman else None,
                 report_poisoned=report_poisoned if args.podman else None,
+                sleep=sleep_unless_cancelled,
             )
             triager = make_reviewer(
                 args.triage_model,

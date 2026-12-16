@@ -42,6 +42,7 @@ from dataclasses import replace
 import sys
 import tempfile
 import time
+import threading
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -52,6 +53,10 @@ if str(REPO_ROOT) not in sys.path:
 
 from account_fallback import Outcome, PeakHours  # noqa: E402
 from llm_prompt import COMBINER_ROLE, REVIEWER_ROLE  # noqa: E402
+import llm_review_api  # noqa: E402
+import service_log  # noqa: E402
+from common import UNRESPONSIVE_HOST_HOLD_S  # noqa: E402
+from test_service_log import use_own_log  # noqa: E402
 from llm_review_api import (REVIEWER_PROGRESS_STATES, LoginFailed, Review,  # noqa: E402
                             ReviewContext, Reviewer,
                             ProviderContentFlagged, ProviderTurnFailed,
@@ -120,12 +125,28 @@ class _FailingReviewer(Reviewer):
         raise self.exc_type(self.error)
 
 
-class _UnansweredReviewer(Reviewer):
-    def __init__(self, name: str) -> None:
-        self.name = name
+class _UnansweredReviewer(_FakeReviewer):
+    """A reviewer on a host that does not answer before ``hosts_up``."""
 
-    def run(self, ctx: ReviewContext) -> dict[str, object]:
-        raise HostUnresponsive(f"fairy@h did not answer within 60s: {self.name}")
+    def __init__(self, name: str, hosts_up: threading.Event) -> None:
+        super().__init__(name, Review("approve", "ok", model=name))
+        self.hosts_up = hosts_up
+
+    def review(self, ctx: ReviewContext) -> Review:
+        if not self.hosts_up.is_set():
+            raise HostUnresponsive(f"fairy@h did not answer within 60s: {self.name}")
+        return super().review(ctx)
+
+
+def _outage(test: unittest.TestCase) -> tuple[ReviewContext, threading.Event, list[str]]:
+    """An outage the first wait for a service ends, for the length of
+    ``test``: a context, the event reviewers take for their hosts being
+    up, and what each wait was for."""
+    hosts_up, waited_for = threading.Event(), []
+    test.enterContext(mock.patch.object(
+        llm_review_api, "await_service", lambda cause, failures, sleep:
+        (test.assertLess(failures, 5), waited_for.append(str(cause)), hosts_up.set())))
+    return _ctx(), hosts_up, waited_for
 
 
 class _HeldReviewer(Reviewer):
@@ -162,6 +183,65 @@ class _FlaggedReviewer(Reviewer):
         return self._review
 
 
+class AwaitServiceTests(unittest.TestCase):
+    """``await_service`` with a clock the sleeps move."""
+
+    HOST = "ssh fairy@h:22"
+
+    def setUp(self) -> None:
+        use_own_log(self)
+        self.now = 1_800_000_000.0
+        self.slept: list[float] = []
+        self.on_sleep = lambda: None
+        for module in (llm_review_api, service_log):
+            self.enterContext(mock.patch.object(
+                module, "time", mock.Mock(time=lambda: self.now)))
+        self.enterContext(self.assertLogs(level="WARNING"))
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds
+        self.on_sleep()
+
+    def fail_attempts(self, service: str, times: int) -> None:
+        for _ in range(times):
+            self.now = service_log.next_attempt_at() or self.now
+            service_log.begin_attempt(service)
+            service_log.end_attempt(service, False)
+
+    def test_without_a_service_known_down_the_wait_is_the_first_retry(self) -> None:
+        llm_review_api.await_service(RuntimeError("no machine answers"), 1, self.sleep)
+        self.assertEqual([5, 5, 5], self.slept)
+
+    def test_the_wait_lasts_until_the_next_attempt_may_begin(self) -> None:
+        self.fail_attempts(self.HOST, 3)
+        llm_review_api.await_service(RuntimeError("fairy@h"), 1, self.sleep)
+        self.assertEqual([5] * 12, self.slept)
+
+    def test_the_wait_ends_when_the_service_answers(self) -> None:
+        self.fail_attempts(self.HOST, 5)
+        self.on_sleep = lambda: service_log.end_attempt(self.HOST, True)
+        llm_review_api.await_service(RuntimeError("fairy@h"), 1, self.sleep)
+        self.assertEqual([5], self.slept)
+
+    def test_without_a_service_known_down_the_wait_grows_with_the_failures(self) -> None:
+        llm_review_api.await_service(RuntimeError("podman hangs"), 9, self.sleep)
+        self.assertEqual(UNRESPONSIVE_HOST_HOLD_S, sum(self.slept))
+
+    def test_the_wait_ends_when_another_service_s_attempt_changes_the_log(self) -> None:
+        self.fail_attempts(self.HOST, 5)
+        self.fail_attempts("ssh fairy@other:22", 1)
+        self.on_sleep = lambda: service_log.end_attempt(self.HOST, True)
+        llm_review_api.await_service(RuntimeError("fairy@h"), 1, self.sleep)
+        self.assertEqual([5], self.slept)
+
+    def test_a_service_nobody_attempts_any_more_does_not_end_the_wait_early(self) -> None:
+        self.fail_attempts("ssh fairy@gone:22", 1)
+        self.now += 3600
+        llm_review_api.await_service(RuntimeError("fairy@h"), 1, self.sleep)
+        self.assertEqual([5, 5, 5], self.slept)
+
+
 class MakeReviewerTests(unittest.TestCase):
     def test_further_specs_are_the_reviewers_other_accounts(self) -> None:
         r = review_pipeline.make_reviewer(
@@ -182,6 +262,15 @@ class MakeReviewerTests(unittest.TestCase):
                 review_pipeline.make_reviewer(
                     f"zai:glm-4.6:allowance-limit={limit}", args=_args(), resources=None,
                     role=REVIEWER_ROLE, verbose=False)
+
+    def test_mandatory_is_the_reviewers(self) -> None:
+        self.assertEqual([True, False, False], [review_pipeline.make_reviewer(
+            f"zai:glm-4.6{option}", args=_args(), resources=None, role=REVIEWER_ROLE,
+            verbose=False).mandatory for option in (":mandatory=yes", ":mandatory=no", "")])
+        with self.assertRaisesRegex(SystemExit, "mandatory is yes or no, not 'true'"):
+            review_pipeline.make_reviewer(
+                "zai:glm-4.6:mandatory=true", args=_args(), resources=None,
+                role=REVIEWER_ROLE, verbose=False)
 
     def test_peak_hours_are_the_reviewers(self) -> None:
         r = review_pipeline.make_reviewer(
@@ -684,26 +773,74 @@ class ReviewPrTests(unittest.TestCase):
             review_pipeline.review_pr(ctx, [reviewer], combiner)
         self.assertIsNone(reviewer.seen_drafts)
 
-    def test_all_reviewers_on_a_host_that_does_not_answer_abort_as_such(self) -> None:
-        ctx = _ctx()
-        with self.assertRaises(HostUnresponsive) as caught, \
-                self.assertLogs("llm_review_api", level="ERROR"):
+    def test_reviewers_that_all_sit_on_a_host_that_does_not_answer_are_waited_for(self) -> None:
+        ctx, hosts_up, waited_for = _outage(self)
+        combiner = _FakeReviewer("combiner", Review("approve", "ok", model="c"))
+        with self.assertLogs("llm_review_api", level="ERROR"):
             review_pipeline.review_pr(
-                ctx, [_UnansweredReviewer("codex:a"), _UnansweredReviewer("codex:b")],
-                _FakeReviewer("combiner", Review("approve", "ok", model="c")))
-        self.assertEqual("all reviewers failed: codex:a: fairy@h did not answer within "
-                         "60s: codex:a; codex:b: fairy@h did not answer within 60s: codex:b",
-                         str(caught.exception))
+                ctx, [_UnansweredReviewer("codex:a", hosts_up),
+                      _UnansweredReviewer("codex:b", hosts_up)], combiner)
+        self.assertEqual(["all reviewers failed: codex:a: fairy@h did not answer within "
+                          "60s: codex:a; codex:b: fairy@h did not answer within 60s: codex:b"],
+                         waited_for)
+        self.assertEqual(2, len(combiner.seen_drafts))
+        self.assertEqual([], ctx.failed_reviewers)
 
-    def test_a_quota_hold_beside_a_host_that_does_not_answer_aborts_as_the_host(self) -> None:
-        ctx = _ctx()
-        with self.assertRaisesRegex(
-                HostUnresponsive, "^all reviewers failed: zai:a: zai:a: quota exhausted; "
-                "codex:b: fairy@h did not answer within 60s: codex:b$"), \
-                self.assertLogs("llm_review_api", level="ERROR"):
+    def test_a_host_that_does_not_answer_is_waited_for_beside_a_quota_hold(self) -> None:
+        ctx, hosts_up, waited_for = _outage(self)
+        combiner = _FakeReviewer("combiner", Review("approve", "ok", model="c"))
+        with self.assertLogs("llm_review_api", level="ERROR"):
             review_pipeline.review_pr(
-                ctx, [_HeldReviewer("zai:a", 2000.0), _UnansweredReviewer("codex:b")],
-                _FakeReviewer("combiner", Review("approve", "ok", model="c")))
+                ctx, [_HeldReviewer("zai:a", 2000.0),
+                      _UnansweredReviewer("codex:b", hosts_up)], combiner)
+        self.assertEqual(["all reviewers failed: zai:a: zai:a: quota exhausted; "
+                          "codex:b: fairy@h did not answer within 60s: codex:b"], waited_for)
+        self.assertEqual(1, len(combiner.seen_drafts))
+
+    def test_a_reviewer_on_a_host_that_does_not_answer_is_dropped(self) -> None:
+        ctx, hosts_up, waited_for = _outage(self)
+        combiner = _FakeReviewer("combiner", Review("approve", "ok", model="c"))
+        with self.assertLogs("llm_review_api", level="ERROR"):
+            review_pipeline.review_pr(
+                ctx, [_FakeReviewer("zai:a", Review("approve", "ok", model="a")),
+                      _UnansweredReviewer("codex:b", hosts_up)], combiner)
+        self.assertEqual([], waited_for)
+        self.assertEqual(1, len(combiner.seen_drafts))
+
+    def test_a_mandatory_reviewer_on_a_host_that_does_not_answer_is_waited_for(self) -> None:
+        ctx, hosts_up, waited_for = _outage(self)
+        combiner = _FakeReviewer("combiner", Review("approve", "ok", model="c"))
+        mandatory = _UnansweredReviewer("codex:b", hosts_up)
+        mandatory.mandatory = True
+        review_pipeline.review_pr(
+            ctx, [_FakeReviewer("zai:a", Review("approve", "ok", model="a")), mandatory],
+            combiner)
+        self.assertEqual(["fairy@h did not answer within 60s: codex:b"], waited_for)
+        self.assertEqual(2, len(combiner.seen_drafts))
+
+    def test_the_vetter_is_waited_for(self) -> None:
+        ctx, hosts_up, waited_for = _outage(self)
+
+        class _Vetter(Reviewer):
+            name = "codex:v"
+
+            def run(self, ctx: ReviewContext) -> dict[str, object]:
+                if not hosts_up.is_set():
+                    raise HostUnresponsive("fairy@h did not answer")
+                return {"hold_for_human_inspection": False, "reason": "fine"}
+
+        self.assertEqual("fine", review_pipeline.vet_review(_Vetter(), ctx)["reason"])
+        self.assertEqual(["fairy@h did not answer"], waited_for)
+
+    def test_a_sole_reviewer_and_the_combiner_are_waited_for(self) -> None:
+        ctx, hosts_up, waited_for = _outage(self)
+        review_pipeline.review_pr(ctx, [_UnansweredReviewer("codex:a", hosts_up)], None)
+        hosts_up.clear()
+        review_pipeline.review_pr(
+            ctx, [_FakeReviewer("zai:a", Review("approve", "ok", model="a"))],
+            _UnansweredReviewer("codex:c", hosts_up))
+        self.assertEqual(["fairy@h did not answer within 60s: codex:a",
+                          "fairy@h did not answer within 60s: codex:c"], waited_for)
 
     def test_a_quota_hold_beside_another_failure_is_an_ordinary_failure(self) -> None:
         ctx = _ctx()

@@ -61,10 +61,11 @@ from pathlib import Path
 from typing import TypeVar
 
 import account_log
+import service_log
 from account_fallback import (Account, Attempt, Outcome, PeakHours, next_account,
                               usable_at)
 from anthropic_common import ANTHROPIC_API_URL
-from common import JsonObject
+from common import SERVICE_POLL_S, JsonObject
 import concurrency
 from podman_host import (ContainerInfraError, ContainerShellSession, HostUnresponsive,
                          ShellHostSpec)
@@ -109,6 +110,7 @@ __all__ = [
     "build_review_schema",
     "build_triage_schema",
     "check_schema",
+    "await_service",
     "ensure_account",
     "ensure_quota",
     "model_label",
@@ -116,6 +118,7 @@ __all__ = [
     "quota_exhausted",
     "review_with_turn_retries",
     "run_parallel",
+    "when_served",
     "sanitize_label_changes",
     "sanitize_branch_declarations",
     "sanitize_pull_requests",
@@ -1130,6 +1133,37 @@ class Review:
         return self.classification in ISSUE_CLASSIFICATIONS
 
 
+def await_service(cause: Exception, failures: int,
+                  sleep: Callable[[float], None]) -> None:
+    """``sleep``, SERVICE_POLL_S at a time, until ``service_log`` allows
+    an attempt on a service that is down or changes. When it knows of
+    none the wait is that after ``failures`` failed attempts. ``cause``
+    is what the lack of the service raised."""
+    seen = service_log.revision()
+    retry_at = service_log.next_attempt_at() \
+        or time.time() + service_log.retry_delay_s(failures)
+    logger.warning("waiting for a service that does not answer: %s", cause)
+    while (left := retry_at - time.time()) > 0 and service_log.revision() == seen:
+        sleep(min(left, SERVICE_POLL_S))
+
+
+def when_served(
+        sleep: Callable[[float], None],
+        call: Callable[[], StageResult],
+        down: type[Exception] | tuple[type[Exception], ...] = HostUnresponsive,
+) -> StageResult:
+    """``call()``, repeated after ``await_service`` for as long as it
+    raises ``down``. What is reviewed after a wait is the item as
+    sampled before it."""
+    failures = 0
+    while True:
+        try:
+            return call()
+        except down as exc:
+            failures += 1
+            await_service(exc, failures, sleep)
+
+
 @dataclass
 class ReviewContext:
     """The PR under review plus the drafts the pipeline accumulates.
@@ -1142,7 +1176,8 @@ class ReviewContext:
     their pass is done with them. The pipeline -- not the
     reviewers -- appends to ``drafts``; ``run_parallel`` records dropped
     reviewers in ``failed_reviewers`` so the verdict can say who is
-    missing from it.
+    missing from it. ``sleep`` is how the review sleeps while it
+    waits for a service that is down.
     """
 
     request: JsonObject
@@ -1169,6 +1204,7 @@ class ReviewContext:
         list[JsonObject]] | None = None
     drafts: list[Review] = field(default_factory=list)
     failed_reviewers: list[str] = field(default_factory=list)
+    sleep: Callable[[float], None] = time.sleep
 
     def with_inputs_cut(self, cut_bytes: int) -> ReviewContext:
         """A copy whose discussion, CI data, patch and source bundle
@@ -1253,7 +1289,9 @@ class Reviewer(ABC):
     ``quota_key`` is the ``account_log`` key of the account the reviewer
     spends, ``None`` for a backend without a quota hold, and
     ``allowance_limit`` the share of that account's allowance it may use.
-    In its ``peak_hours`` the reviewer does not run.
+    In its ``peak_hours`` the reviewer does not run. A ``mandatory``
+    reviewer's draft is waited for while its hosts do not answer;
+    ``run_parallel`` goes on without the draft of any other.
     """
 
     name: str
@@ -1264,6 +1302,7 @@ class Reviewer(ABC):
     quota_key: str | None = None
     allowance_limit: float = 1.0
     peak_hours: PeakHours | None = None
+    mandatory: bool = False
 
     @abstractmethod
     def run(self, ctx: ReviewContext) -> dict[str, object]:
@@ -1416,7 +1455,8 @@ def run_parallel(reviewers: list[Reviewer], ctx: ReviewContext,
     a host that does not answer stopped those the quota did not. A
     provider-ended turn is re-run
     in the reviewer's own thread, up to ``TURN_FAILED_REVIEWER_ATTEMPTS``
-    attempts, before the drop.
+    attempts, before the drop. A ``mandatory`` reviewer is not dropped
+    for a host that does not answer but run again after a wait.
 
     Each reviewer opens its shells via ``ctx.open_shell``. Results are
     gathered only after every thread finishes, so the shared ``ctx`` is
@@ -1425,6 +1465,7 @@ def run_parallel(reviewers: list[Reviewer], ctx: ReviewContext,
     """
     if not reviewers:
         return []
+    ctx.failed_reviewers.clear()
     logger.info(
         "run_parallel: launching %d reviewers: %s",
         len(reviewers),
@@ -1444,8 +1485,11 @@ def run_parallel(reviewers: list[Reviewer], ctx: ReviewContext,
         threading.current_thread().name = f"reviewer~{reviewer.name}"
         concurrency.on_first_slot(lambda: note_progress(index, "running"))
         try:
-            draft = review_with_turn_retries(reviewer, ctx,
-                                             TURN_FAILED_REVIEWER_ATTEMPTS)
+            draft = when_served(
+                ctx.sleep,
+                lambda: review_with_turn_retries(reviewer, ctx,
+                                                 TURN_FAILED_REVIEWER_ATTEMPTS),
+                HostUnresponsive if reviewer.mandatory else ())
         except BaseException:
             note_progress(index, "failed")
             raise

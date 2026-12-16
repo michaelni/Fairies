@@ -418,15 +418,16 @@ class EngageLabelOwnershipTests(unittest.TestCase):
         self.assertAlmostEqual(before + wrapper.UNRESPONSIVE_HOST_HOLD_S,
                                hold["due_at"], delta=30)
 
-    def test_a_forge_that_does_not_answer_holds_the_review(self) -> None:
+    def test_a_forge_that_does_not_answer_is_waited_for(self) -> None:
         unanswered = "git ls-remote fforge failed: fatal: unable to access"
-        with mock.patch.object(wrapper, "read_project_facts",
-                               side_effect=wrapper.RemoteUnresponsive(unanswered)):
-            exit_code, out, _reached = _run_wrapper_with_stubbed_triage(
+        with mock.patch.object(wrapper, "read_project_facts", side_effect=[
+                wrapper.RemoteUnresponsive(unanswered), ""]) as read_facts, \
+                mock.patch.object(wrapper.llm_review_api.service_log, "FIRST_RETRY_S", 0):
+            _exit_code, _out, main_pass_reached = _run_wrapper_with_stubbed_triage(
                 _fixture_request(),
                 {"route": "engage", "reason": "r", "label_changes": []})
-        self.assertEqual(EXIT_REVIEW_HELD, exit_code)
-        self.assertEqual(unanswered, json.loads(out)["error"])
+        self.assertTrue(main_pass_reached)
+        self.assertEqual(2, read_facts.call_count)
 
     def test_reviewer_labels_emitted_triage_labels_discarded(self) -> None:
         reviewer_labels = (
@@ -743,14 +744,39 @@ class UnavailableMachineTests(unittest.TestCase):
                     ["x86_64"] * bool(down_at_open) + ["arm64", "arm64"],
                     [c.args[0].label for c in open_shell.call_args_list])
 
-    def test_no_machine_answering_holds_the_review(self) -> None:
-        for down_at_start, down_at_open, hosts in (
-                ({"fairy@h1", "fairy@h2"}, set(), "fairy@h1, fairy@h2"),
-                ({"fairy@h1"}, {"arm64"}, "fairy@h2, fairy@h1")):
-            with self.subTest(down_at_start=down_at_start, down_at_open=down_at_open):
-                exit_code, out, _open_shell = self._review(down_at_start, down_at_open)
-                self.assertEqual(EXIT_REVIEW_HELD, exit_code)
-                self.assertEqual(f"no machine answers: {hosts}", json.loads(out)["error"])
+    def test_the_review_waits_while_no_machine_answers(self) -> None:
+        """Whichever machine answers again, to the image check first
+        and to the container start after it, is the one the review
+        goes on with."""
+        for back, host in (("x86_64", "fairy@h1"), ("arm64", "fairy@h2")):
+            with self.subTest(back=back):
+                down_at_start = {"fairy@h1", "fairy@h2"}
+                down_at_open = {"x86_64", "arm64"}
+                waits = []
+
+                def one_answers(cause: Exception, failures: int, sleep: object) -> None:
+                    self.assertLess(failures, 5)
+                    waits.append(str(cause))
+                    (down_at_start.discard(host) if len(waits) == 1
+                     else down_at_open.discard(back))
+
+                with mock.patch.object(wrapper.llm_review_api, "await_service", one_answers):
+                    exit_code, _out, open_shell = self._review(
+                        down_at_start, down_at_open, lambda ctx, reviewers, combiner, **kw:
+                        Review("approve", "", model="anthropic:claude-opus-4"))
+                self.assertEqual(0, exit_code)
+                self.assertEqual(2, len(waits))
+                self.assertRegex(waits[0], "^no machine answers: ")
+                self.assertEqual([back, back],
+                                 [c.args[0].label for c in open_shell.call_args_list])
+
+    def test_a_cancel_ends_the_wait_for_a_machine(self) -> None:
+        with mock.patch.object(wrapper.shell_tool, "abort_if_cancelled",
+                               side_effect=SystemExit(6)) as cancel, \
+                mock.patch.object(wrapper.llm_review_api.service_log, "FIRST_RETRY_S", 1), \
+                self.assertRaises(SystemExit):
+            self._review({"fairy@h1", "fairy@h2"}, set())
+        cancel.assert_called()
 
 
 class PodmanCleanupOnEarlyFailureTests(ContainerStateHarness, unittest.TestCase):

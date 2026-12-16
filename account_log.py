@@ -38,25 +38,20 @@ What does NOT belong: what a log means for the account's next use
 
 from __future__ import annotations
 
-import hashlib
 import logging
-import re
 from pathlib import Path
 
 from pydantic import ValidationError
 
 from account_fallback import Attempt
-from common import atomic_write_text, default_cache_path
+from common import atomic_write_text, default_cache_path, file_name_of
 
 __all__ = ["read", "record"]
 
 logger = logging.getLogger(__name__)
 
 def _log_of(account: str) -> Path:
-    return default_cache_path("account_log") / (
-        f"{re.sub(r'[^A-Za-z0-9._-]', '-', account)[:80]}."
-        f"{hashlib.sha256(account.encode('utf-8')).hexdigest()[:12]}"
-    )
+    return default_cache_path("account_log") / file_name_of(account)
 
 
 def read(account: str) -> tuple[Attempt, ...]:

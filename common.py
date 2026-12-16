@@ -30,6 +30,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
@@ -865,6 +866,13 @@ def dedup_with_suffix(name: str, used: set[str]) -> str:
 
 def default_cache_path(filename: str) -> Path:
     return Path.home() / ".fairy" / filename
+
+
+def file_name_of(key: str) -> str:
+    """A file name for ``key``, whatever characters it has, that no
+    other key gets."""
+    return (f"{re.sub(r'[^A-Za-z0-9._-]', '-', key)[:80]}."
+            f"{hashlib.sha256(key.encode('utf-8')).hexdigest()[:12]}")
 
 
 def attachment_urls(obj: JsonObject) -> list[JsonObject]:

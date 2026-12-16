@@ -275,6 +275,26 @@ class RunTests(ContainerStateHarness, unittest.TestCase):
         self.assertLess(time.monotonic() - started, 30)
         self.assertNotEqual(0, proc.returncode)
 
+    def test_a_run_whose_ssh_lost_the_host_raises_host_unresponsive(self) -> None:
+        self.record_podman()
+        c = CliContainer(image="img", host=HOST)
+        ssh_error = [sys.executable, "-c", "raise SystemExit(255)"]
+        with mock.patch.object(c, "exec_argv", return_value=ssh_error), \
+                mock.patch.object(podman_host, "_ssh_reaches", return_value=False):
+            c.start()
+            with self.assertRaisesRegex(podman_host.HostUnresponsive,
+                                        "^ssh cannot reach fairy@box: "):
+                c.run(["grok"], input_text="prompt")
+
+    def test_a_run_ending_in_status_255_on_a_reachable_host_returns(self) -> None:
+        self.record_podman()
+        c = CliContainer(image="img", host=HOST)
+        status_255 = [sys.executable, "-c", "raise SystemExit(255)"]
+        with mock.patch.object(c, "exec_argv", return_value=status_255), \
+                mock.patch.object(podman_host, "_ssh_reaches", return_value=True):
+            c.start()
+            self.assertEqual(255, c.run(["grok"], input_text="prompt").returncode)
+
 
 class _FakeProc:
     def __init__(self, stderr_bytes: bytes, on_communicate=lambda: None):

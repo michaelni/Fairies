@@ -72,6 +72,7 @@ from podman_host import (
     ContainerShellSession,
     RemoteHost,
     copy_into_container,
+    raise_if_unreachable,
     run_on_remote_host,
     start_ephemeral_container,
     stop_container,
@@ -189,7 +190,8 @@ class CliContainer:
 
         Output decoding replaces invalid UTF-8: the container is
         untrusted, and a strict decode would turn hostile bytes on
-        stdout/stderr into a raised UnicodeDecodeError.
+        stdout/stderr into a raised UnicodeDecodeError. Raises
+        ``HostUnresponsive`` when ssh lost the host during the run.
         """
         with self._lock:
             self._running = True
@@ -207,6 +209,7 @@ class CliContainer:
         finally:
             with self._lock:
                 self._running = False
+        raise_if_unreachable(self.host, proc.returncode, stderr)
         return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
 
     def kill_run(self) -> bool:

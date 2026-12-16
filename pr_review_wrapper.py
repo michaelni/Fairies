@@ -88,6 +88,7 @@ from common import (
     EXIT_REVIEW_HELD,
     EXIT_REVIEW_HALTED,
     EXIT_TURN_FAILED,
+    UNRESPONSIVE_HOST_HOLD_S,
     format_hold,
     format_turn_failure,
     load_api_key,
@@ -181,7 +182,6 @@ DEFAULT_MAX_FILE_BYTES = 500_000
 DEFAULT_MAX_HEADER_FILE_BYTES = 150_000
 DEFAULT_MAX_BUNDLE_BYTES = 1_000_000
 DEFAULT_MAX_PATCH_BYTES = 500_000
-UNRESPONSIVE_HOST_HOLD_S = 15 * 60
 DEFAULT_MAX_OUTPUT_TOKENS = 40_000
 # 0 means "do not impose a client-side timeout"; the outer caller
 # (e.g. fairy.py via its --llm-timeout) is responsible for

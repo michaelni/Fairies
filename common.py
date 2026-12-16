@@ -82,6 +82,7 @@ EXIT_REVIEW_STOPPED_BY_HALT_FILE = 7
 # the ticket waits in error/ until then instead of for the doubling
 # backoff.
 EXIT_REVIEW_HELD = 8
+UNRESPONSIVE_HOST_HOLD_S = 15 * 60
 
 # Per-request timeout of the reviewers' https clients, far above the
 # longest single model call observed (135s).

@@ -585,10 +585,17 @@ def run_on_remote_host(
         raise HostUnresponsive(
             f"{host.ssh_dest} did not answer within {timeout_s:.0f}s: "
             f"{shlex.join(remote_argv)}") from exc
-    if result.returncode == SSH_ERROR_EXIT and not _ssh_reaches(host):
-        raise HostUnresponsive(
-            f"ssh cannot reach {host.ssh_dest}: {result.stderr_text}")
+    raise_if_unreachable(host, result.returncode, result.stderr_text)
     return result
+
+
+def raise_if_unreachable(host: RemoteHost, ssh_returncode: int,
+                         ssh_stderr: str) -> None:
+    """Raises ``HostUnresponsive`` when an ssh to ``host`` exited with
+    ssh's own error status and ssh cannot reach the host."""
+    if ssh_returncode == SSH_ERROR_EXIT and not _ssh_reaches(host):
+        raise HostUnresponsive(
+            f"ssh cannot reach {host.ssh_dest}: {ssh_stderr}")
 
 
 def _ssh_reaches(host: RemoteHost) -> bool:

@@ -120,6 +120,14 @@ class _FailingReviewer(Reviewer):
         raise self.exc_type(self.error)
 
 
+class _UnansweredReviewer(Reviewer):
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def run(self, ctx: ReviewContext) -> dict[str, object]:
+        raise HostUnresponsive(f"fairy@h did not answer within 60s: {self.name}")
+
+
 class _HeldReviewer(Reviewer):
     """A reviewer whose account's quota is exhausted until ``due_at``."""
 
@@ -677,13 +685,6 @@ class ReviewPrTests(unittest.TestCase):
         self.assertIsNone(reviewer.seen_drafts)
 
     def test_all_reviewers_on_a_host_that_does_not_answer_abort_as_such(self) -> None:
-        class _UnansweredReviewer(Reviewer):
-            def __init__(self, name: str) -> None:
-                self.name = name
-
-            def run(self, ctx: ReviewContext) -> dict[str, object]:
-                raise HostUnresponsive(f"fairy@h did not answer within 60s: {self.name}")
-
         ctx = _ctx()
         with self.assertRaises(HostUnresponsive) as caught, \
                 self.assertLogs("llm_review_api", level="ERROR"):

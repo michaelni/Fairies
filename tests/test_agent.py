@@ -85,14 +85,16 @@ def gate_skip(pr: dict, reason: str = "no activity", **fields) -> fairy.Decision
 def forge_listing(probe: str | None = "p1", changed=(), writers=()):
     """The scan's updated-since listings stubbed: ``changed`` is what a
     listing since the last pass returns (an exception: what it raises),
-    ``probe`` the forge's newest stamp, asked for only when the
-    listing came back empty, and ``writers`` the logins with write
+    ``probe`` the forge's newest stamp (an exception: what asking for
+    it raises), and ``writers`` the logins with write
     access (an exception: what fetching them raises)."""
+    newest = {"side_effect": probe} if isinstance(probe, Exception) \
+        else {"return_value": probe}
     listing = {"side_effect": changed} if isinstance(changed, Exception) \
         else {"return_value": list(changed)}
     assignees = {"side_effect": writers} if isinstance(writers, Exception) \
         else {"return_value": [{"login": login} for login in writers]}
-    with mock.patch.object(forge_gcli, "newest_updated_at", return_value=probe), \
+    with mock.patch.object(forge_gcli, "newest_updated_at", **newest), \
             mock.patch.object(forge_gcli, "list_since", **listing) as since, \
             mock.patch.object(issue_fairy, "list_issues_since", **listing), \
             mock.patch.object(forge_gcli, "list_assignees", **assignees):
@@ -2774,6 +2776,73 @@ class ColorTests(unittest.TestCase):
         self.assertEqual(logging_setup.call_args.kwargs["color"], "never")
 
 
+class ForgeOutageTests(AgentCase):
+    """Open pull requests with tickets, and a forge that fails every
+    request."""
+
+    PRS = [make_pr(n) for n in range(1, 21)]
+    DOWN = RuntimeError("request failed: curl error: Couldn't connect to server")
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.prepare.side_effect = lambda ns, pr, **kw: gate_skip(
+            pr, "approved", merge_ready=True)
+        self.scan(self.PRS)
+        self.tickets = {n: self.db.get("merge-ready", "pr", str(n))
+                        for n in range(1, 21)}
+        self.thread.reset_mock()
+        self.prepare.reset_mock()
+
+    def assert_tickets_untouched(self) -> None:
+        self.assertEqual(self.tickets, {n: self.db.get("merge-ready", "pr", str(n))
+                                        for n in range(1, 21)})
+
+    def test_a_failed_thread_fetch_ends_the_pass_at_the_first_pull_request(self) -> None:
+        self.thread.side_effect = self.DOWN
+        with self.assertRaises(agent.ForgeDown), self.assertLogs(agent.logger):
+            self.scan(self.PRS, probe=self.DOWN)
+        self.thread.assert_called_once()
+        self.assert_tickets_untouched()
+
+    def test_a_failed_prepare_ends_the_pass_at_the_first_pull_request(self) -> None:
+        self.prepare.side_effect = lambda ns, pr, **kw: fairy.Decision(
+            pr["number"], pr["title"], "a", "-", "error", str(self.DOWN), None)
+        with self.assertRaises(agent.ForgeDown):
+            self.scan(self.PRS, probe=self.DOWN)
+        self.prepare.assert_called_once()
+        self.assert_tickets_untouched()
+
+    def test_the_pass_after_the_outage_gates_every_pull_request(self) -> None:
+        self.thread.side_effect = self.DOWN
+        with self.assertRaises(agent.ForgeDown), self.assertLogs(agent.logger):
+            self.scan(self.PRS, probe=self.DOWN)
+        self.thread.side_effect = None
+        self.scan(self.PRS)
+        self.assertEqual(self.prepare.call_count, 20)
+        self.assertEqual(self.db.list_state("error"), [])
+
+    def test_a_failed_send_ends_the_send_pass_at_the_first_ticket(self) -> None:
+        for n in range(1, 21):
+            self.db.push("outgoing", "pr", str(n), verdict_ticket(n))
+        with mock.patch.object(agent.gcli_cache, "load_cache",
+                               return_value=mock.Mock()), \
+                mock.patch.object(agent.gcli_cache, "save_cache"), \
+                mock.patch.object(fairy, "get_pr", side_effect=self.DOWN) as get_pr, \
+                forge_listing(probe=self.DOWN), \
+                self.assertRaises(agent.ForgeDown), self.assertLogs(agent.logger):
+            agent.send_pass(self.db, {"pr": self.ns})
+        get_pr.assert_called_once()
+        self.assertEqual(len(self.db.list_state("outgoing")), 20)
+
+    def test_a_request_only_one_item_fails_is_that_item_s_error(self) -> None:
+        self.prepare.side_effect = lambda ns, pr, **kw: fairy.Decision(
+            pr["number"], pr["title"], "a", "-", "error", "timeline: code 500", None) \
+            if pr["number"] == 3 else gate_skip(pr, "approved", merge_ready=True)
+        self.scan(self.PRS)
+        self.assertEqual(self.db.list_state("error"), [("pr", "3")])
+        self.assertEqual(self.prepare.call_count, 20)
+
+
 class _StopLoop(BaseException):
     """Sentinel to end a daemon loop; a BaseException so the loop's own
     ``except Exception`` cannot swallow it."""
@@ -2883,6 +2952,33 @@ class LoopTests(unittest.TestCase):
         self.assertEqual(waits[0], 5.0)
         self.assertEqual(len(self.calls), 1)
         self.send_pass.assert_called_once()
+
+    def test_a_pass_a_forge_that_is_down_ended_is_retried_after_the_hold(self) -> None:
+        waits = []
+
+        def wait(timeout=None):
+            waits.append(timeout)
+            raise _StopLoop()
+
+        with self.assertRaises(_StopLoop), self.assertLogs(agent.logger, "WARNING"):
+            self.run_main("--loop 10000", [agent.ForgeDown("the forge does not answer")],
+                          wait=wait)
+        self.assertAlmostEqual(waits[0], agent.UNRESPONSIVE_HOST_HOLD_S, delta=5)
+        self.assertLess(waits[0], 600)
+
+    def test_a_wake_while_the_forge_is_down_asks_it_nothing(self) -> None:
+        waits = []
+
+        def wait(timeout=None):
+            waits.append(timeout)
+            if len(waits) == 3:
+                raise _StopLoop()
+
+        with self.assertRaises(_StopLoop), self.assertLogs(agent.logger, "WARNING"):
+            self.run_main("--loop 10000", [agent.ForgeDown("the forge does not answer")],
+                          wait=wait)
+        self.assertEqual(len(self.calls), 1)
+        self.send_pass.assert_not_called()
 
     def request_scan_then_stop(self, stop_at_wait: int):
         """A wait() that requests a scan on its first call and stops

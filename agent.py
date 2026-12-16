@@ -95,6 +95,7 @@ from common import (OVERRIDE_EPILOG, add_file_log, add_grouped_help, attachment_
                     config_option_groups, grouped_help,
                     iso_to_dt, name_process, options_argv, parse_scoped_overrides,
                     side_actions, setup_logging, split_side_actions,
+                    UNRESPONSIVE_HOST_HOLD_S,
                     WATCH_FALLBACK_POLL_S, watch_paths)
 
 __all__ = ["main", "scan_pass", "send_pass", "ticket_postable",
@@ -108,6 +109,21 @@ MIN_BACKOFF_H = 24.0
 class Halted(BaseException):
     """The scan sighted --halt-keyword and halted the db. Not an
     Exception: the scan's per-item catch-alls must let it through."""
+
+
+class ForgeDown(BaseException):
+    """The forge failed an item's request and does not answer one that
+    names no item either. Not an Exception, for Halted's reason."""
+
+
+def _require_forge(ns: argparse.Namespace, kind: str) -> None:
+    """Returns when the forge answers a request that names no item, so
+    that a request it failed says something about its item; raises
+    ForgeDown otherwise."""
+    try:
+        forge_gcli.newest_updated_at(ns, kind)
+    except Exception as exc:
+        raise ForgeDown(f"the forge does not answer: {exc}") from exc
 
 
 def backoff_wait_h(prior_backoff_h: float) -> float:
@@ -256,7 +272,8 @@ def _put_snapshot(db: filedb.Db, ns: argparse.Namespace, kind: str,
     (latest non-stale review per author), the labels and the series'
     patch-ids, for an issue the "open"/"closed" state and its labels, and for
     both the type and time of each timeline event. A failure
-    costs freshness, never the scan of the item; returns the item, as of
+    costs freshness, and the scan of the item only when the forge is
+    down, which raises ForgeDown; returns the item, as of
     its thread, the thread, or the exception its fetch raised, and the
     snapshot written, None when it could not be refreshed. Raises
     Halted, after halting the db, when the item's body, a comment, a
@@ -331,6 +348,7 @@ def _put_snapshot(db: filedb.Db, ns: argparse.Namespace, kind: str,
     except Exception as exc:
         logger.warning("%s #%s: item snapshot not refreshed: %s",
                        kind, token, exc)
+        _require_forge(ns, kind)
         return item, thread or exc, None
     return item, thread, snapshot
 
@@ -405,6 +423,7 @@ def scan_side(db: filedb.Db, ns: argparse.Namespace, kind: str,
             items.append(fetch_one(ns, n))
         except Exception as exc:
             logger.error("%s #%s: forced fetch failed: %s", kind, n, exc)
+            _require_forge(ns, kind)
             # an error ticket marks the request consumed and puts the
             # failure on screen; an existing ticket already does both
             # (find() reporting the request file itself counts as none)
@@ -604,12 +623,17 @@ def _scan_items(db, ns, kind, items, *, now, cache, self_login, forced_ns,
                 cache_entry=cache.entries.get(
                     gcli_cache.entry_key(ns, "pulls", ns.owner, ns.repo, number)),
                 posted_classification=(posted.get("review") or {}).get("classification"))
+            if snapshot is not None and isinstance(prepared, fairy.Decision) \
+                    and prepared.action == "error":
+                _require_forge(ns, kind)
         else:
             try:
                 prepared = issue_fairy.prepare_issue(
                     ns, item, now=now, self_login=self_login, thread=thread)
             except Exception as exc:
                 logger.error("issue #%d: prepare failed: %s", number, exc)
+                if snapshot is not None:
+                    _require_forge(ns, kind)
                 # an error/ ticket gives the failure a row, a summary
                 # line and doubling backoff pacing; the archive and a
                 # standing verdict outrank it
@@ -1624,6 +1648,7 @@ def send_outgoing(db: filedb.Db, sides: dict[str, argparse.Namespace],
             except Exception:
                 logger.exception("%s #%s: send failed; stays in outgoing/",
                                  kind, number)
+                _require_forge(ns, kind)
 
 
 def send_pass(db: filedb.Db, sides: dict[str, argparse.Namespace],
@@ -1791,7 +1816,7 @@ def main() -> int:
                            db.root / "reviewed"],
                           wake.set) is not None
     sides = sides_of(pr_ns, issue_ns)
-    next_scan = next_full = 0.0
+    next_scan = next_full = forge_down_until = 0.0
 
     def schedule_scan() -> None:
         """The next scan comes --loop seconds from now, give or take 10%
@@ -1825,6 +1850,8 @@ def main() -> int:
                 logger.warning("halted: %s -- remove %s to resume",
                                halt, marker)
                 schedule_scan()
+            elif time.monotonic() < forge_down_until:
+                pass
             elif (full := scan_due()) is not None:
                 try:
                     one_pass(db, pr_ns, issue_ns, args, full=full)
@@ -1840,6 +1867,13 @@ def main() -> int:
             if not args.loop:
                 raise
             logger.error("%s", halt)
+        except ForgeDown as down:
+            if not args.loop:
+                raise
+            logger.warning("%s; the pass ended, the next comes in %gs",
+                           down, UNRESPONSIVE_HOST_HOLD_S)
+            forge_down_until = next_scan = \
+                time.monotonic() + UNRESPONSIVE_HOST_HOLD_S
         except Exception:
             # A transient forge/gcli error must not kill the daemon;
             # one-shot (cron) mode still fails loudly via its exit code.

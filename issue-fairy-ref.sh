@@ -27,13 +27,16 @@
 
 set -euo pipefail
 
-cd ~/forgejo_fairy
+# Adjust these to your project (README "Using fairy with your project").
+OWNER=example-owner
+REPO=example-repo
+GCLI_ACCOUNT=example-account
+REPO_CLONE=$REPO
+BRANCH=main
 
-cd ffmpeg
-git checkout master
-git fetch fforge
-git pull --rebase
-cd ..
+cd "$(dirname "$0")"
+
+(cd "$REPO_CLONE" && git checkout "$BRANCH" && git fetch fforge && git pull --rebase)
 
 # Issue helper: repro / bisect happens inside the podman container (add
 # --podman-host 'x86_64=USER@HOST,gpu=nvidia.com/gpu=0'), duplicate search
@@ -46,16 +49,15 @@ cd ..
 # from. One db root is one config: the configurator writes the whole
 # file, so this issue-only deployment has its own root, separate from
 # fairy-ref.sh's PR root.
-FFMPEG_DB="$HOME/.fairy/db/gitea~ff~FFmpeg~FFmpeg-issues"
-./configurator.py --db-root "$FFMPEG_DB" \
-    --owner FFmpeg --repo FFmpeg \
-    --gcli-account ff \
+DB="$HOME/.fairy/db/gitea~$GCLI_ACCOUNT~$OWNER~$REPO-issues"
+./configurator.py --db-root "$DB" \
+    --owner "$OWNER" --repo "$REPO" \
+    --gcli-account "$GCLI_ACCOUNT" \
     --verbose 2 \
     --issues \
     --triage-label 'repro/yes,repro/no,repro/no(env),repro/flaky,needs info,needs sample,bug,enhancement,regression,resolution/duplicate,resolution/invalid,resolution/external,resolution/fixed' \
-    --llm-review-cmd './pr_review_wrapper.py
-        --repo-root ffmpeg
-        --extra-repo-root all_ffmpeg
+    --llm-review-cmd "./pr_review_wrapper.py
+        --repo-root $REPO_CLONE
         --triage-model openai:gpt-6-luna --vet-model openai:gpt-6-luna
         --triage-service-tier flex
         --model openai:gpt-5.6@high
@@ -64,5 +66,5 @@ FFMPEG_DB="$HOME/.fairy/db/gitea~ff~FFmpeg~FFmpeg-issues"
         --verbose
         --debug-response-dir openaidebug
         --web-search live
-        --max-tool-calls 100'
-./agent.py --drain --db-root "$FFMPEG_DB" $*
+        --max-tool-calls 100"
+./agent.py --drain --db-root "$DB" $*

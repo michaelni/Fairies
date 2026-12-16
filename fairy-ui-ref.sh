@@ -27,7 +27,16 @@
 
 set -euo pipefail
 
-cd ~/forgejo_fairy
+# Adjust these to your project (README "Using fairy with your project").
+OWNER=example-owner
+REPO=example-repo
+GCLI_ACCOUNT=example-account
+REPO_URL=https://forge.example.org/$OWNER/$REPO.git
+REPO_CLONE=$REPO
+BRANCH=main
+MODEL="openai:gpt-5.6@high"
+
+cd "$(dirname "$0")"
 
 # Clone-if-missing with the layout --patch-repo needs: an fforge
 # remote whose refspec also fetches refs/pull/*/head as fforge/pr/*.
@@ -42,13 +51,10 @@ ensure_repo() {
         git -C "$1" config --add remote.fforge.fetch \
             '+refs/pull/*/head:refs/remotes/fforge/pr/*'
     git -C "$1" config http.userAgent forgejo-fairy
-    (cd "$1" && git checkout master && git fetch fforge && git pull --rebase)
+    (cd "$1" && git checkout "$BRANCH" && git fetch fforge && git pull --rebase)
 }
 
-ensure_repo ffmpeg     https://code.ffmpeg.org/FFmpeg/FFmpeg.git
-ensure_repo ffmpeg-web https://code.ffmpeg.org/FFmpeg/web.git
-ensure_repo fateserver https://code.ffmpeg.org/FFmpeg/fateserver.git
-ensure_repo fairies    https://code.ffmpeg.org/michaelni/Fairies.git
+ensure_repo "$REPO_CLONE" "$REPO_URL"
 
 # One agent + one worker per repository (both kinds of a repo share the
 # process and its gcli cache), the TUI as a pure view over the same
@@ -63,33 +69,27 @@ ensure_repo fairies    https://code.ffmpeg.org/michaelni/Fairies.git
 # own --debug-response-dir because the processes run concurrently and
 # would otherwise race on the shared default; the gcli cache pickle
 # needs no such flag, its default is already derived per side.
-# FFmpeg/web, FFmpeg/fateserver and michaelni/Fairies define no
-# FFmpeg-style label sets, hence no --triage-label there.
+# A further repository repeats the block from DB= to the two supervise
+# lines with its own values and adds its --db-root to the TUI.
 # Extra arguments ($*) go to fairy_tui.py itself.
-COMMON=(--gcli-account ff --verbose 2)
-MODEL="openai:gpt-5.6@high"
-FFMPEG_DB="$HOME/.fairy/db/gitea~ff~FFmpeg~FFmpeg"
-WEB_DB="$HOME/.fairy/db/gitea~ff~FFmpeg~web"
-FATE_DB="$HOME/.fairy/db/gitea~ff~FFmpeg~fateserver"
-FAIRIES_DB="$HOME/.fairy/db/gitea~ff~michaelni~Fairies"
+COMMON=(--gcli-account "$GCLI_ACCOUNT" --verbose 2)
+DB="$HOME/.fairy/db/gitea~$GCLI_ACCOUNT~$OWNER~$REPO"
 WRAP_TAIL="--use-vector-store-search --verbose --web-search live --max-tool-calls 100"
 
-FFMPEG_PR=(
-    --patch-repo ffmpeg
+PR=(
+    --patch-repo "$REPO_CLONE"
     --triage-label 'important,enhancement,fix/bug,fix/regression,small,resolution/invalid,API,API major,needs sample,needs docs,needs testing,resolution/duplicate'
     --llm-review-cmd "./pr_review_wrapper.py
-        --repo-root ffmpeg
+        --repo-root $REPO_CLONE
         --model $MODEL
-        --extra-repo-root all_ffmpeg
         --debug-response-dir openaidebug
         $WRAP_TAIL"
     --min-age-days 56
 )
-FFMPEG_ISSUES=(
+ISSUES=(
     --triage-label 'repro/yes,repro/no,repro/no(env),repro/flaky,needs info,needs sample,bug,enhancement,regression,resolution/duplicate,resolution/invalid,resolution/external,resolution/fixed'
     --llm-review-cmd "./pr_review_wrapper.py
-        --repo-root ffmpeg
-        --extra-repo-root all_ffmpeg
+        --repo-root $REPO_CLONE
         --triage-model openai:gpt-6-luna --vet-model openai:gpt-6-luna
         --triage-service-tier flex
         --model $MODEL
@@ -97,55 +97,11 @@ FFMPEG_ISSUES=(
         --debug-response-dir openaidebug-issues
         $WRAP_TAIL"
 )
-WEB_PR=(
-    --patch-repo ffmpeg-web
-    --llm-review-cmd "./pr_review_wrapper.py
-        --repo-root ffmpeg-web
-        --model $MODEL
-        --extra-repo-root all_ffmpeg
-        --debug-response-dir openaidebug-web
-        $WRAP_TAIL"
-    --min-age-days 13
-)
-FATE_PR=(
-    --patch-repo fateserver
-    --llm-review-cmd "./pr_review_wrapper.py
-        --repo-root fateserver
-        --model $MODEL
-        --extra-repo-root all_ffmpeg
-        --debug-response-dir openaidebug-fateserver
-        $WRAP_TAIL"
-    --min-age-days 13
-)
-FAIRIES_PR=(
-    --patch-repo fairies
-    --llm-review-cmd "./pr_review_wrapper.py
-        --repo-root fairies
-        --model $MODEL
-        --debug-response-dir openaidebug-fairies
-        $WRAP_TAIL"
-)
-FAIRIES_ISSUES=(
-    --llm-review-cmd "./pr_review_wrapper.py
-        --repo-root fairies
-        --model $MODEL
-        --debug-response-dir openaidebug-fairies-issues
-        $WRAP_TAIL"
-)
 
 mkdir -p logs
-./configurator.py --db-root "$FFMPEG_DB" \
-    --owner FFmpeg --repo FFmpeg "${COMMON[@]}" --log-file logs/ffmpeg.log \
-    --prs "${FFMPEG_PR[@]}" --issues "${FFMPEG_ISSUES[@]}"
-./configurator.py --db-root "$WEB_DB" \
-    --owner FFmpeg --repo web "${COMMON[@]}" --log-file logs/web.log \
-    --prs "${WEB_PR[@]}"
-./configurator.py --db-root "$FATE_DB" \
-    --owner FFmpeg --repo fateserver "${COMMON[@]}" --log-file logs/fateserver.log \
-    --prs "${FATE_PR[@]}"
-./configurator.py --db-root "$FAIRIES_DB" \
-    --owner michaelni --repo Fairies "${COMMON[@]}" --log-file logs/fairies.log \
-    --prs "${FAIRIES_PR[@]}" --issues "${FAIRIES_ISSUES[@]}"
+./configurator.py --db-root "$DB" \
+    --owner "$OWNER" --repo "$REPO" "${COMMON[@]}" --log-file "logs/$REPO.log" \
+    --prs "${PR[@]}" --issues "${ISSUES[@]}"
 # Codex model catalogs carry the models' prompts: nothing refreshes
 # them automatically. Verify each login's cache exists before anything
 # starts; the operator refreshes by hand with
@@ -178,19 +134,10 @@ supervise() {  # console-file command...
 
 # console output goes to .console files: a backgrounded process's
 # stderr handlers would otherwise scribble over the blessed screen
-supervise logs/agent-ffmpeg.console ./agent.py  --db-root "$FFMPEG_DB" --loop 3000
-supervise logs/worker-ffmpeg.console ./worker.py --db-root "$FFMPEG_DB" --loop 3000
-supervise logs/agent-web.console ./agent.py  --db-root "$WEB_DB" --loop 3000
-supervise logs/worker-web.console ./worker.py --db-root "$WEB_DB" --loop 3000
-supervise logs/agent-fateserver.console ./agent.py  --db-root "$FATE_DB" --loop 3000
-supervise logs/worker-fateserver.console ./worker.py --db-root "$FATE_DB" --loop 3000
-supervise logs/agent-fairies.console ./agent.py  --db-root "$FAIRIES_DB" --loop 3000
-supervise logs/worker-fairies.console ./worker.py --db-root "$FAIRIES_DB" --loop 3000
+supervise "logs/agent-$REPO.console" ./agent.py  --db-root "$DB" --loop 3000
+supervise "logs/worker-$REPO.console" ./worker.py --db-root "$DB" --loop 3000
 trap 'kill $(jobs -p) 2>/dev/null' EXIT
 
 ./fairy_tui.py --log-file fairy_tui.log \
-    --db-root "$FFMPEG_DB" \
-    --db-root "$WEB_DB" \
-    --db-root "$FATE_DB" \
-    --db-root "$FAIRIES_DB" \
+    --db-root "$DB" \
     $*

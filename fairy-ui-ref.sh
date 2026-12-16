@@ -87,6 +87,7 @@ PR=(
     --min-age-days 56
 )
 ISSUES=(
+    --patch-repo "$REPO_CLONE"
     --triage-label 'repro/yes,repro/no,repro/no(env),repro/flaky,needs info,needs sample,bug,enhancement,regression,resolution/duplicate,resolution/invalid,resolution/external,resolution/fixed'
     --llm-review-cmd "./pr_review_wrapper.py
         --repo-root $REPO_CLONE

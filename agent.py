@@ -675,12 +675,13 @@ def _scan_items(db, ns, kind, items, *, now, cache, self_login, forced_ns,
         if isinstance(prepared, fairy.Decision):
             state = gate_state(prepared)
             # A plain gate skip must not clobber the archive: posted/
-            # cancelled/error records outrank "nothing to do today".
-            if state == "skipped" and prior in ("posted", "cancelled", "error",
-                                                "skipped"):
-                if prior != "skipped" or (prior_data or {}).get("llm_at"):
-                    _refresh_activity(db, prior, kind, token, prepared, item)
-                    continue
+            # cancelled records and LLM errors outrank "nothing to do today".
+            if state == "skipped" and (
+                    prior in ("posted", "cancelled")
+                    or prior in ("error", "skipped")
+                    and (prior_data or {}).get("llm_at")):
+                _refresh_activity(db, prior, kind, token, prepared, item)
+                continue
             # A verdict the agent posted on its own outranks the
             # attention rows until the operator's y or s: rerouted to
             # merge-ready/ it would vanish among them before anyone

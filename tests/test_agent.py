@@ -428,8 +428,17 @@ class TicketRoutingTests(AgentCase):
         self.scan([make_pr(2)])
         self.assertIsNone(self.db.get("reviewed", "pr", "2")["gate_reason"])
 
-    def test_gate_skip_refreshes_an_error_tickets_activity_stamp(self) -> None:
-        self.db.push("error", "pr", "1", {"error": "boom", "last_activity_iso": "old"})
+    def test_a_gate_skip_replaces_the_error_of_an_earlier_gate(self) -> None:
+        self.db.push("error", "pr", "1", {"error": "timeline: code 500"})
+        self.age("error", "pr", "1", hours=48)
+        self.prepare.side_effect = lambda ns, pr, **kw: gate_skip(pr)
+        self.scan([make_pr(1)])
+        self.assertEqual(self.db.find("pr", "1"), "skipped")
+        self.assertNotIn("error", self.db.get("skipped", "pr", "1"))
+
+    def test_gate_skip_refreshes_an_llm_error_tickets_activity_stamp(self) -> None:
+        self.db.push("error", "pr", "1", {"error": "boom", "llm_at": NOW.isoformat(),
+                                          "last_activity_iso": "old"})
         self.age("error", "pr", "1", hours=48)
         self.prepare.side_effect = lambda ns, pr, **kw: dataclasses.replace(
             gate_skip(pr), last_activity=NOW)

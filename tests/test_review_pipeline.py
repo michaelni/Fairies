@@ -695,6 +695,16 @@ class ReviewPrTests(unittest.TestCase):
                          "60s: codex:a; codex:b: fairy@h did not answer within 60s: codex:b",
                          str(caught.exception))
 
+    def test_a_quota_hold_beside_a_host_that_does_not_answer_aborts_as_the_host(self) -> None:
+        ctx = _ctx()
+        with self.assertRaisesRegex(
+                HostUnresponsive, "^all reviewers failed: zai:a: zai:a: quota exhausted; "
+                "codex:b: fairy@h did not answer within 60s: codex:b$"), \
+                self.assertLogs("llm_review_api", level="ERROR"):
+            review_pipeline.review_pr(
+                ctx, [_HeldReviewer("zai:a", 2000.0), _UnansweredReviewer("codex:b")],
+                _FakeReviewer("combiner", Review("approve", "ok", model="c")))
+
     def test_a_quota_hold_beside_another_failure_is_an_ordinary_failure(self) -> None:
         ctx = _ctx()
         with self.assertRaises(RuntimeError) as caught, \

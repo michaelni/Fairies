@@ -1412,7 +1412,9 @@ def run_parallel(reviewers: list[Reviewer], ctx: ReviewContext,
     ``ProviderTurnFailed`` when each of them died of one, so the wrapper
     exits ``EXIT_TURN_FAILED`` like an exhausted combiner does, and as
     ``QuotaExhausted``, due when the earliest-held account is, when every
-    reviewer was held off by its quota. A provider-ended turn is re-run
+    reviewer was held off by its quota, and as ``HostUnresponsive`` when
+    a host that does not answer stopped those the quota did not. A
+    provider-ended turn is re-run
     in the reviewer's own thread, up to ``TURN_FAILED_REVIEWER_ATTEMPTS``
     attempts, before the drop.
 
@@ -1474,8 +1476,9 @@ def run_parallel(reviewers: list[Reviewer], ctx: ReviewContext,
         message = f"all reviewers failed: {'; '.join(ctx.failed_reviewers)}"
         if all(isinstance(exc, QuotaExhausted) for exc in failures):
             raise QuotaExhausted(message, min(exc.due_at for exc in failures))
-        for uniform in (ProviderTurnFailed, HostUnresponsive):
-            if all(isinstance(exc, uniform) for exc in failures):
-                raise uniform(message)
+        if all(isinstance(exc, ProviderTurnFailed) for exc in failures):
+            raise ProviderTurnFailed(message)
+        if all(isinstance(exc, (HostUnresponsive, QuotaExhausted)) for exc in failures):
+            raise HostUnresponsive(message)
         raise RuntimeError(message)
     return drafts

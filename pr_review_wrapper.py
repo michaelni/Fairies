@@ -1572,6 +1572,27 @@ def main() -> int:
         return podman_host.HostUnresponsive(
             "no machine answers: " + ", ".join(m.host.ssh_dest for m in machines))
 
+    def prepare_machine(m: podman_host.ShellHostSpec) -> None:
+        """Check that ``m`` has the image and ensure its network."""
+        if not podman_host.image_tag_exists(args.podman_image, host=m.host):
+            raise RuntimeError(
+                f"podman image {args.podman_image!r} not found on "
+                f"{m.host.ssh_dest} (machine {m.label}); build with: "
+                f"python3 {(Path(__file__).resolve().parent / 'containers' / 'provision_remote.py')} "
+                f"--ssh {m.host.ssh_dest}"
+            )
+        logger.info(
+            "container: ensure network=%s image=%s machine=%s host=%s",
+            args.podman_network or "(default)",
+            args.podman_image,
+            m.label,
+            m.host.ssh_dest,
+        )
+        if args.podman_network:
+            podman_host.ensure_isolated_network(
+                args.podman_network, host=m.host,
+            )
+
     def open_machine_shell(
         label: str,
     ) -> tuple[podman_host.ContainerShellSession, str]:
@@ -1691,24 +1712,7 @@ def main() -> int:
                 )
             for m in machines:
                 try:
-                    if not podman_host.image_tag_exists(args.podman_image, host=m.host):
-                        raise RuntimeError(
-                            f"podman image {args.podman_image!r} not found on "
-                            f"{m.host.ssh_dest} (machine {m.label}); build with: "
-                            f"python3 {(Path(__file__).resolve().parent / 'containers' / 'provision_remote.py')} "
-                            f"--ssh {m.host.ssh_dest}"
-                        )
-                    logger.info(
-                        "container: ensure network=%s image=%s machine=%s host=%s",
-                        args.podman_network or "(default)",
-                        args.podman_image,
-                        m.label,
-                        m.host.ssh_dest,
-                    )
-                    if args.podman_network:
-                        podman_host.ensure_isolated_network(
-                            args.podman_network, host=m.host,
-                        )
+                    prepare_machine(m)
                 except podman_host.HostUnresponsive as exc:
                     mark_unavailable(m.label, exc)
             podman_repo_specs = podman_repos.build_repo_specs(

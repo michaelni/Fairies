@@ -244,8 +244,7 @@ class ReviewTurnFailed(RuntimeError):
 class ReviewHeld(RuntimeError):
     """The wrapper held the review (``EXIT_REVIEW_HELD``): every
     reviewer's account is held off for an exhausted quota, or a host
-    does not answer. The item waits in error/ until ``retry_at``
-    instead of for the doubling backoff."""
+    does not answer. The item waits in queued/ until ``retry_at``."""
 
     def __init__(self, message: str, retry_at: datetime) -> None:
         super().__init__(message)

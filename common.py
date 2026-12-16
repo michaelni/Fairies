@@ -79,8 +79,7 @@ EXIT_REVIEW_CANCELLED = 6
 EXIT_REVIEW_STOPPED_BY_HALT_FILE = 7
 # The wrapper's "every reviewer's account is held off for an exhausted
 # quota" exit status: its stdout names when the first of them is due, so
-# the ticket waits in error/ until then instead of for the doubling
-# backoff.
+# the ticket waits in queued/ until then.
 EXIT_REVIEW_HELD = 8
 UNRESPONSIVE_HOST_HOLD_S = 15 * 60
 

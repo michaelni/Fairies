@@ -41,6 +41,7 @@ forge; the wrapper's stage notes land in the claimed ticket via
 Verdict routing: actionable reviews (and skips that still carry label
 changes) go to reviewed/ for the operator; plain LLM skips go to
 skipped/ carrying the ticket's doubled backoff; errors go to error/.
+A review the wrapper held returns to queued/ until its retry_at.
 
 What belongs here: the claim loop, wrapper invocation glue and
 verdict routing. What does NOT belong: gates and ticket creation
@@ -52,6 +53,7 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from threading import Event
@@ -67,8 +69,8 @@ import issue_fairy
 import llm_output_hacks
 import workset
 from common import (OVERRIDE_EPILOG, add_file_log, add_grouped_help,
-                    config_option_groups, grouped_help, name_process,
-                    options_argv,
+                    config_option_groups, grouped_help, iso_to_dt,
+                    name_process, options_argv,
                     parse_scoped_overrides, setup_logging,
                     WATCH_FALLBACK_POLL_S, watch_paths)
 
@@ -77,7 +79,15 @@ __all__ = ["main", "review_claim", "drain"]
 logger = logging.getLogger(__name__)
 
 
+def _retry_ts(ticket: dict) -> float:
+    """Epoch second the queued ``ticket`` may be claimed, 0 for at once."""
+    retry_at = iso_to_dt(ticket.get("retry_at"))
+    return retry_at.timestamp() if retry_at else 0.0
+
+
 def verdict_state(decision: fairy.Decision) -> str:
+    if decision.retry_at is not None:
+        return "queued"
     if decision.llm_classification == "error":
         return "error"
     if decision.llm_classification == "skip" and not decision.label_changes:
@@ -165,12 +175,13 @@ def review_claim(claim: filedb.Claim, ns: argparse.Namespace) -> str:
     if halt_marker.reason(ns.halt_file) is not None:
         state = "queued"
     else:
-        ticket.pop("prepared", None)
         if ticket.pop("cancel", None):
             state = "cancelled"
         else:
             ticket.update(verdict_fields(decision, prepared, ns))
             state = verdict_state(decision)
+        if state != "queued":
+            ticket.pop("prepared", None)
     claim.finish(state, ticket)
     # workset.update_json's sidecar lock next to the claimed file
     claim.path.with_suffix(".lock").unlink(missing_ok=True)
@@ -219,6 +230,7 @@ def drain(db: filedb.Db, sides: dict[str, argparse.Namespace],
     live, or an own watch when none is given), so slots refill the
     moment either happens and one slow review never idles the others.
     Without a live watch a WATCH_FALLBACK_POLL_S poll is the fallback.
+    A ticket waits for its ``retry_at``.
     The claim protocol arbitrates, so threads and other worker
     processes compose freely; per-provider rate limits stay with
     concurrency.py inside the wrapper."""
@@ -249,13 +261,14 @@ def drain(db: filedb.Db, sides: dict[str, argparse.Namespace],
                 elif pause_marker.exists():
                     logger.info("paused: %d queued tickets wait", len(queued))
                     queued = []
+                tickets = {kn: db.get("queued", *kn) or {} for kn in queued}
                 for kind, number in sorted(
-                        queued,
-                        key=lambda kn: not (db.get("queued", *kn)
-                                            or {}).get("forced")):
+                        tickets, key=lambda kn: not tickets[kn].get("forced")):
                     if len(in_flight) >= slots:
                         break
                     if kind not in sides:
+                        continue
+                    if time.time() < _retry_ts(tickets[kind, number]):
                         continue
                     # claiming here (not in the thread) removes the item
                     # from queued/ before the next listing: no window in
@@ -273,10 +286,20 @@ def drain(db: filedb.Db, sides: dict[str, argparse.Namespace],
                 if not in_flight and not claimed:
                     return done
                 if in_flight:
-                    wake.wait(None if watched else WATCH_FALLBACK_POLL_S)
+                    wake.wait(_wait_s(db, None if watched
+                                      else WATCH_FALLBACK_POLL_S))
     finally:
         if own_watch is not None:
             own_watch.stop()
+
+
+def _wait_s(db: filedb.Db, wait_s: float | None) -> float | None:
+    """``wait_s``, None being forever, cut to the next ``retry_at`` of
+    ``db``'s queued tickets."""
+    now = time.time()
+    dues = [_retry_ts(db.get("queued", *kn) or {}) for kn in db.list_state("queued")]
+    return min([due - now for due in dues if due > now]
+               + [wait_s] * (wait_s is not None), default=None)
 
 
 def make_parser() -> argparse.ArgumentParser:
@@ -349,8 +372,8 @@ def main() -> int:
             logger.exception("drain failed; retrying in %gs", args.loop)
         if not args.loop:
             return 0
-        wake.wait(args.loop if watched
-                  else min(args.loop, WATCH_FALLBACK_POLL_S))
+        wake.wait(_wait_s(db, args.loop if watched
+                          else min(args.loop, WATCH_FALLBACK_POLL_S)))
         wake.clear()
 
 

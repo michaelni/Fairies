@@ -37,6 +37,7 @@ from datetime import datetime, timezone
 import io
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -209,13 +210,15 @@ class VerdictRoutingTests(WorkerCase):
         # the guard makes an operator x on the error row stick
         self.assertEqual(t["expected_updated_at"], "2026-07-19T10:00:00Z")
 
-    def test_a_quota_hold_names_when_the_ticket_is_due(self) -> None:
+    def test_a_held_review_waits_in_queued_for_its_due_time(self) -> None:
         self.db.push("queued", "pr", "5", queued_ticket(5))
         due = datetime(2026, 10, 10, 17, 0, tzinfo=timezone.utc)
         state = self.run_one(5, lambda ns, p: dataclasses.replace(
             decision(5, action="error", llm="error", msg=""), retry_at=due))
-        self.assertEqual(state, "error")
-        self.assertEqual(self.db.get("error", "pr", "5")["retry_at"], due.isoformat())
+        self.assertEqual(state, "queued")
+        ticket = self.db.get("queued", "pr", "5")
+        self.assertEqual(ticket["retry_at"], due.isoformat())
+        self.assertIn("prepared", ticket)
 
     def test_wrapper_stage_notes_reach_the_claimed_ticket(self) -> None:
         self.db.push("queued", "pr", "5", queued_ticket(5))
@@ -416,6 +419,58 @@ class DrainTests(WorkerCase):
         t = self.db.get("error", "pr", "1")
         self.assertIn("prepared", t["error"])
         self.assertTrue(t["llm_at"])
+
+
+class HeldTicketTests(WorkerCase):
+    """Tickets whose reviews the wrapper holds until ``DUE``."""
+
+    DUE = 1_800_000_000.0
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.now = self.DUE - 3600
+        self.reviews = 0
+        for n in (1, 2):
+            self.db.push("queued", "pr", str(n), queued_ticket(n))
+        for patch in (
+                mock.patch.object(worker, "time",
+                                  mock.Mock(time=lambda: self.now)),
+                mock.patch.object(fairy, "safe_apply_llm_review_to_prepared",
+                                  side_effect=self.review)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def review(self, ns, prepared) -> fairy.Decision:
+        self.reviews += 1
+        if self.now >= self.DUE:
+            return decision(prepared.number)
+        return dataclasses.replace(
+            decision(prepared.number, action="error", llm="error", msg=""),
+            retry_at=datetime.fromtimestamp(self.DUE, timezone.utc))
+
+    def drain(self) -> None:
+        worker.drain(self.db, {"pr": self.ns}, parallel=2,
+                     wake=threading.Event(), watched=True)
+
+    def test_a_held_ticket_is_not_claimed_before_it_is_due(self) -> None:
+        for self.now in (self.DUE - 3600, self.DUE - 1800, self.DUE - 1):
+            self.drain()
+        self.assertEqual(self.reviews, 2)
+        self.assertEqual(len(self.db.list_state("queued")), 2)
+        self.assertEqual(self.db.list_state("error"), [])
+
+    def test_a_held_ticket_is_reviewed_once_it_is_due(self) -> None:
+        self.drain()
+        self.now = self.DUE
+        self.drain()
+        self.assertEqual(len(self.db.list_state("reviewed")), 2)
+
+    def test_the_wait_ends_when_a_ticket_is_due(self) -> None:
+        self.assertEqual(worker._wait_s(self.db, 3000), 3000)
+        self.drain()
+        self.assertEqual(worker._wait_s(self.db, None), 3600)
+        self.assertEqual(worker._wait_s(self.db, 6000), 3600)
+        self.assertEqual(worker._wait_s(self.db, 100), 100)
 
 
 class _StopLoop(BaseException):

@@ -252,6 +252,17 @@ class TicketRoutingTests(AgentCase):
         self.assertTrue(self.db.get("queued", "pr", "1")["forced"])
         self.assertEqual(self.ns.force_review_prs, set())
 
+    def test_a_held_queued_ticket_keeps_its_retry_time_until_it_is_forced(self) -> None:
+        self.scan([make_pr(1)])
+        self.db.try_move("queued", "queued", "pr", "1",
+                         mutate=lambda d: d.update(retry_at="2026-07-20T00:00:00+00:00"))
+        self.scan([make_pr(1)])
+        self.assertEqual(self.db.get("queued", "pr", "1")["retry_at"],
+                         "2026-07-20T00:00:00+00:00")
+        self.db.push("requests", "pr", "1", {"action": "rerun"})
+        self.scan([make_pr(1)])
+        self.assertNotIn("retry_at", self.db.get("queued", "pr", "1"))
+
     def test_a_forced_queued_ticket_of_a_closed_item_is_cancelled(self) -> None:
         self.db.push("requests", "pr", "9", {"action": "rerun"})
         self.scan([make_pr(9)])
@@ -2479,17 +2490,6 @@ class PortedGateContractTests(AgentCase):
         self.age("error", "pr", "1", hours=25)
         self.scan([make_pr(1)])
         self.assertEqual(self.db.find("pr", "1"), "queued")  # and never forgotten
-        self.assertEqual(self.db.get("queued", "pr", "1")["error_backoff_h"], 24)
-
-    def test_a_quota_held_error_waits_for_its_due_time_without_doubling(self) -> None:
-        self.db.push("error", "pr", "1", {
-            "error": "held", "error_backoff_h": 24,
-            "retry_at": (NOW + timedelta(hours=1)).isoformat()})
-        self.age("error", "pr", "1", hours=49)
-        self.scan([make_pr(1)])
-        self.prepare.assert_not_called()
-        self.assertEqual(self.db.find("pr", "1"), "error")
-        self.scan([make_pr(1)], now=NOW + timedelta(hours=2))
         self.assertEqual(self.db.get("queued", "pr", "1")["error_backoff_h"], 24)
 
     def test_error_backoff_doubles_per_served_wait(self) -> None:

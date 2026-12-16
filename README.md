@@ -72,7 +72,7 @@ or when a watch cannot be set up (logged), they poll every second:
   quota) holds that account for every fairy process on the machine,
   recorded under `~/.fairy/account_log/`, for 12 hours
   but not beyond the reset the provider named; a ticket whose
-  every reviewer is held waits in `error/` until the first is due. Delete
+  every reviewer is held waits in `queued/` until the first is due. Delete
   the account's file there to release it earlier, e.g. after buying
   credits.
 - `fairy_tui.py` (optional): a pure view; every key is a file

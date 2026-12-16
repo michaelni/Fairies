@@ -1184,31 +1184,33 @@ def scan_pass(db: filedb.Db, pr_ns: argparse.Namespace | None,
                 elif full_side:
                     retry.pop(kind, None)
         finish_requests(db, forced, kinds)
-    db.write(stamps_doc, stamps)
-    db.write(retry_doc, retry)
-    for kind, number in db.reap():
-        logger.warning("%s #%s re-queued: its worker died", kind, number)
-    # A crash between a transition's dst-write and src-unlink leaves the
-    # item in two states, and the shadowed file stays live bait: a
-    # reviewed/ one behind outgoing/ re-posts the verdict, a queued/ one
-    # behind an archive state buys an LLM run whose verdict find() then
-    # hides. requests/ is a command channel that coexists by design;
-    # llm/ was just reaped with its re-queue.
-    for state in filedb.STATES:
-        if state not in ("requests", "llm"):
-            db.reap(state, None)
-    if full and full_kinds == kinds:  # prune's keep-set is kind-blind
-        gone = lru_cache(None)(lambda kind, number: left_the_forge(
-            db, sides[kind], kind, number))
-        for ns, kind in ((pr_ns, "pr"), (issue_ns, "issue")):
-            if ns is None:
-                continue
-            before = now - timedelta(days=ns.workset_retention_days)
-            for state in ("posted", "skipped", "cancelled", "error",
-                          filedb.SUPERSEDED_STATE):
-                db.prune(state, before, kinds={kind}, keep=lambda k, number:
-                         (k, n := filedb.forge_number(number)) in open_set
-                         or not gone(k, n))
+        db.write(stamps_doc, stamps)
+        db.write(retry_doc, retry)
+        for kind, number in db.reap():
+            logger.warning("%s #%s re-queued: its worker died", kind, number)
+        # A crash between a transition's dst-write and src-unlink leaves the
+        # item in two states, and the shadowed file stays live bait: a
+        # reviewed/ one behind outgoing/ re-posts the verdict, a queued/ one
+        # behind an archive state buys an LLM run whose verdict find() then
+        # hides. requests/ is a command channel that coexists by design;
+        # llm/ was just reaped with its re-queue.
+        for state in filedb.STATES:
+            if state not in ("requests", "llm"):
+                db.reap(state, None)
+        if full and full_kinds == kinds:  # prune's keep-set is kind-blind
+            @lru_cache(None)
+            def gone(kind: str, number: int) -> bool:
+                serve_operator()
+                return left_the_forge(db, sides[kind], kind, number)
+            for ns, kind in ((pr_ns, "pr"), (issue_ns, "issue")):
+                if ns is None:
+                    continue
+                before = now - timedelta(days=ns.workset_retention_days)
+                for state in ("posted", "skipped", "cancelled", "error",
+                              filedb.SUPERSEDED_STATE):
+                    db.prune(state, before, kinds={kind}, keep=lambda k, number:
+                             (k, n := filedb.forge_number(number)) in open_set
+                             or not gone(k, n))
 
 
 def ticket_decision(kind: str, number, ticket: dict) -> fairy.Decision | None:

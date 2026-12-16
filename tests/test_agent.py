@@ -1151,6 +1151,26 @@ class LifecycleTests(AgentCase):
         self.assertEqual(sorted(call.args[1] for call in fetch.call_args_list),
                          [1, 2, 3, 4])
 
+    def test_outgoing_is_served_between_the_fetches_of_the_prune(self) -> None:
+        """A y pressed during the prune must not wait for its end."""
+        self.db.push("posted", "pr", "8", {})
+        self.db.push("skipped", "pr", "9", {})
+        self.age("posted", "pr", "8", hours=24 * 30)
+        self.age("skipped", "pr", "9", hours=24 * 30)
+        seen: list[tuple[int, str | None]] = []
+
+        def fetch(ns, number):
+            if number == 8:
+                self.db.push("outgoing", "pr", "5", verdict_ticket(5))
+            if number in (8, 9):
+                seen.append((number, self.db.find("pr", "5")))
+            return dict(make_pr(number), state="open" if number == 5 else "closed")
+
+        with mock.patch.object(fairy, "submit_decision_action",
+                               return_value=None):
+            self.scan([], fetch=fetch)
+        self.assertEqual(seen, [(8, "outgoing"), (9, "posted")])
+
     def test_a_snapshot_saying_closed_prunes_without_a_fetch(self) -> None:
         self.db.push("posted", "pr", "9", {})
         self.age("posted", "pr", "9", hours=24 * 30)

@@ -679,7 +679,7 @@ class VetStageTests(unittest.TestCase):
 
 class UnavailableMachineTests(unittest.TestCase):
     def _review(self, down_at_start: set[str], down_at_open: set[str],
-                fake_review_pr: object = None) -> tuple[int, str, mock.Mock]:
+                fake_review_pr: object = None, *argv: str) -> tuple[int, str, mock.Mock]:
         """Run ``wrapper.main()`` with machines x86_64 and arm64, those
         named not answering at the start resp. when a container opens."""
         def image_tag_exists(image: str, *, host: object) -> bool:
@@ -711,7 +711,7 @@ class UnavailableMachineTests(unittest.TestCase):
                 wrapper.sys, "argv",
                 ["pr_review_wrapper.py", "--model", "anthropic:claude-opus-4",
                  "--podman", "--shell-host", "x86_64=fairy@h1",
-                 "--shell-host", "arm64=fairy@h2", "--no-source-bundle"],
+                 "--shell-host", "arm64=fairy@h2", "--no-source-bundle", *argv],
             ),
             mock.patch.object(wrapper.sys, "stdin", io.StringIO(json.dumps(_fixture_request()))),
             mock.patch.object(wrapper.sys, "stdout", stdout),
@@ -769,6 +769,21 @@ class UnavailableMachineTests(unittest.TestCase):
                 self.assertRegex(waits[0], "^no machine answers: ")
                 self.assertEqual([back, back],
                                  [c.args[0].label for c in open_shell.call_args_list])
+
+    def test_a_waiting_review_keeps_its_work_file_fresh(self) -> None:
+        down_at_start = {"fairy@h1", "fairy@h2"}
+        ticket = Path(self.enterContext(tempfile.TemporaryDirectory()), "pr-1.json")
+        ticket.write_text("{}", encoding="utf-8")
+
+        def machines_answer(cause: Exception, failures: int, sleep) -> None:
+            sleep(0)
+            down_at_start.clear()
+
+        with mock.patch.object(wrapper.llm_review_api, "await_service", machines_answer), \
+                mock.patch.object(wrapper.os, "utime") as touch:
+            self._review(down_at_start, set(), lambda ctx, reviewers, combiner, **kw: Review(
+                "approve", "", model="anthropic:claude-opus-4"), "--workset-file", str(ticket))
+        self.assertEqual(ticket, Path(touch.call_args.args[0]))
 
     def test_a_cancel_ends_the_wait_for_a_machine(self) -> None:
         with mock.patch.object(wrapper.shell_tool, "abort_if_cancelled",

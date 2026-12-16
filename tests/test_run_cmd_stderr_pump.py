@@ -50,6 +50,8 @@ from __future__ import annotations
 import logging
 import subprocess
 import sys
+import tempfile
+import time
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -111,6 +113,32 @@ class WireRelayTests(unittest.TestCase):
     """A child logging in FAIRY_LOG_WIRE shape keeps level and time
     through the relay: the pane colors wrapper errors red, and exactly
     one timestamp (the child's own) survives per line."""
+
+    def test_the_timeout_kills_the_child_unless_it_keeps_alive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            done, keepalive = Path(tmp, "done"), Path(tmp, "keepalive")
+            keepalive.touch()
+            child = [sys.executable, "-c",
+                     f"import time; time.sleep(0.6); open({str(done)!r}, 'w')"]
+            with self.assertRaises(subprocess.TimeoutExpired):
+                fairy.run_cmd(child, timeout=0.2, stderr_line_prefix="[w] ")
+            time.sleep(0.8)
+            self.assertFalse(done.exists())
+            cp = fairy.run_cmd(child, timeout=0.2, stderr_line_prefix="[w] ",
+                               keepalive=keepalive)
+            self.assertEqual(0, cp.returncode)
+            self.assertTrue(done.exists())
+
+    def test_a_failure_to_time_the_child_kills_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            done = Path(tmp, "done")
+            child = [sys.executable, "-c",
+                     f"import time; time.sleep(0.6); open({str(done)!r}, 'w')"]
+            with self.assertRaises(FileNotFoundError):
+                fairy.run_cmd(child, timeout=0.2, stderr_line_prefix="[w] ",
+                              keepalive=Path(tmp, "no such file"))
+            time.sleep(0.8)
+            self.assertFalse(done.exists())
 
     def test_wire_lines_keep_their_level_and_time(self) -> None:
         script = (

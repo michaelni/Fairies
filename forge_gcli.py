@@ -90,12 +90,14 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import os
 import re
 import shlex
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -105,7 +107,7 @@ from itertools import count
 from urllib.parse import quote, urlencode, urljoin
 
 import github_app
-from common import JsonValue, call_with_retry, iso_to_dt
+from common import SERVICE_POLL_S, JsonValue, call_with_retry, iso_to_dt
 
 __all__ = [
     "AUTO_MERGE_CANCEL_EVENT",
@@ -285,10 +287,13 @@ def run_cmd(
     timeout: int | None = None,
     capture_stderr: bool = True,
     stderr_line_prefix: str | None = None,
+    keepalive: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run ``cmd`` to completion. With ``stderr_line_prefix`` the child's
     stderr is relayed line by line to the logger under that prefix and
-    the result's ``stderr`` holds only its last non-blank line."""
+    the result's ``stderr`` holds only its last non-blank line, and
+    ``timeout`` leaves out the time in which the child touched
+    ``keepalive`` every SERVICE_POLL_S."""
     if verbose >= verbose_threshold:
         logger.debug("+ %s", shlex.join(cmd))
     if stderr_line_prefix is None:
@@ -338,16 +343,34 @@ def run_cmd(
     pump = Thread(target=_pump_stderr, name="stderr-pump", daemon=True)
     pump.start()
     try:
-        cp = subprocess.run(
+        with subprocess.Popen(
             cmd,
-            check=False,
             text=True,
+            stdin=subprocess.PIPE if input_text is not None else None,
             stdout=subprocess.PIPE,
             stderr=write_fd,
             env=env,
-            input=input_text,
-            timeout=timeout,
-        )
+        ) as child:
+            started, kept_alive_s = time.monotonic(), 0.0
+            try:
+                while True:
+                    left = math.inf if timeout is None else \
+                        timeout + kept_alive_s - (time.monotonic() - started)
+                    if left <= 0:
+                        raise subprocess.TimeoutExpired(cmd, timeout)
+                    try:
+                        stdout, _ = child.communicate(
+                            input_text, None if timeout is None else min(left, SERVICE_POLL_S))
+                        break
+                    except subprocess.TimeoutExpired:
+                        input_text = None
+                        if keepalive is not None and \
+                                time.time() - keepalive.stat().st_mtime < 2 * SERVICE_POLL_S:
+                            kept_alive_s += SERVICE_POLL_S
+            except BaseException:
+                child.kill()
+                raise
+        cp = subprocess.CompletedProcess(cmd, child.returncode, stdout)
     finally:
         # Close our copy of the write end so the pump's read sees EOF
         # once the child (and any grandchildren that inherited fd 2) also

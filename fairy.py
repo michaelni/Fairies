@@ -2140,11 +2140,11 @@ def invoke_llm_wrapper(
     """
     cmd = shlex.split(args.llm_review_cmd)
     cmd += podman_host_cmd_args(args)
+    ws_path = getattr(args, "workset_file_override", None)
     if getattr(args, "simulate_past", None) is not None:
         cmd += [f"--simulate-past-cutoff={args.simulate_past.isoformat()}"]
     if number is not None:
         # a filedb worker points the wrapper at its claimed ticket
-        ws_path = getattr(args, "workset_file_override", None)
         if ws_path is not None:
             cmd += [f"--workset-file={ws_path}"]
         halt_file = getattr(args, "halt_file", None)
@@ -2164,6 +2164,7 @@ def invoke_llm_wrapper(
         input_text=json.dumps(payload),
         timeout=args.llm_timeout,
         stderr_line_prefix=stderr_prefix,
+        keepalive=Path(ws_path) if ws_path else None,
     )
     if cp.returncode == EXIT_REVIEW_HALTED:
         raise ReviewHalted(

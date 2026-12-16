@@ -1704,6 +1704,8 @@ def main() -> int:
 
     def sleep_unless_cancelled(seconds: float) -> None:
         shell_tool.abort_if_cancelled()
+        if args.workset_file:
+            os.utime(args.workset_file)
         time.sleep(seconds)
 
     openai_accounts: list[OpenAIResources] = []
